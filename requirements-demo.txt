@@ -1,0 +1,5 @@
+numpy
+opencv-python
+cv2-enumerate-cameras
+pyserial
+Pillow

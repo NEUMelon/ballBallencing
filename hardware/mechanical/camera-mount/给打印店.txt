@@ -1,0 +1,8 @@
+FlexBall 亚博相机架 R1｜给打印店
+单位 mm，按原尺寸打印。黑色 PETG 或 PA12。
+只打 PRINT_STL 文件夹里的 4 种模型，共 5 件。
+01_side_foot.stl × 1
+02_mast_splice.stl × 2
+03_boom_elbow.stl × 1
+04_Yahboom_camera_mount.stl × 1
+侧脚靠底座的一端与外端有 4 mm 台阶。请清净夹缝、螺母槽和各通孔的支撑。

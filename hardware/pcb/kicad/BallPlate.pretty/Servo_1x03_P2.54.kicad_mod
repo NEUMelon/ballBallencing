@@ -1,0 +1,4 @@
+(footprint "Servo_1x03_P2.54" (version 20240108) (generator "pcbnew") (layer "F.Cu") (fp_text reference "REF**" (at -3.8 -6) (layer "F.SilkS") (effects (font (size 0.85 0.85) (thickness 0.13)) )) (fp_text value "MG996R X" (at 0 0) (layer "F.Fab") hide (effects (font (size 1 1) (thickness 0.15)) )) (fp_line (start -1.35 -6.45) (end 1.35 -6.45) (stroke (width 0.16) (type solid)) (layer "F.SilkS"))
+(fp_line (start 1.35 -6.45) (end 1.35 1.35) (stroke (width 0.16) (type solid)) (layer "F.SilkS"))
+(fp_line (start 1.35 1.35) (end -1.35 1.35) (stroke (width 0.16) (type solid)) (layer "F.SilkS"))
+(fp_line (start -1.35 1.35) (end -1.35 -6.45) (stroke (width 0.16) (type solid)) (layer "F.SilkS")) (pad "1" thru_hole rect (at 0 0) (size 1.7 1.7) (drill 1) (layers "*.Cu" "*.Mask")) (pad "2" thru_hole circle (at 0 -2.54) (size 1.7 1.7) (drill 1) (layers "*.Cu" "*.Mask")) (pad "3" thru_hole circle (at 0 -5.08) (size 1.7 1.7) (drill 1) (layers "*.Cu" "*.Mask")))

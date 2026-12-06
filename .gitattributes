@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.hex -text
+*.epro2 binary
+*.zip binary
+*.stl binary

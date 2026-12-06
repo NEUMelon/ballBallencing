@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="plate-session" content="__SESSION_TOKEN__">
+  <title>板球控制台</title>
+  <link rel="stylesheet" href="/console.css">
+  <script defer src="/console.js"></script>
+</head>
+<body>
+  <main class="workspace">
+    <section class="observation" aria-label="相机与测量">
+      <header class="masthead">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div><h1>板球控制台</h1><p><i>STM32</i><span>视觉闭环</span></p></div>
+        </div>
+        <div class="connectivity">
+          <span class="state" id="run-state">待机</span>
+          <span class="connection" id="camera-state">相机等待</span>
+          <span class="connection" id="serial-state">串口未连接</span>
+        </div>
+      </header>
+
+      <section class="instrument" aria-label="实时相机画面">
+        <div class="instrument-head">
+          <h2 id="mode-heading">定点控制</h2>
+          <p id="stage-cue">等待相机画面</p>
+          <div class="legend"><span class="key-ball">球心</span><span class="key-target">目标</span><span class="key-path">路线</span></div>
+        </div>
+        <div class="aperture" id="aperture">
+          <div class="camera-plane" id="camera-plane" tabindex="0" aria-label="相机画面。在定点和手绘模式下操作。">
+            <div class="video-empty" id="video-empty" role="status">
+              <span class="reticle" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></span>
+              <span>等待相机画面</span>
+            </div>
+            <img id="video" alt="俯视球台与实时跟踪标注" hidden>
+            <svg id="ink" viewBox="0 0 1000 562.5" preserveAspectRatio="none" aria-hidden="true"><polyline id="ink-line" points=""></polyline></svg>
+          </div>
+        </div>
+      </section>
+
+      <section class="telemetry" aria-label="实时采样">
+        <dl class="readings">
+          <div><dt>球心 <span>mm</span></dt><dd id="ball-position">—</dd></div>
+          <div><dt>目标 <span>mm</span></dt><dd id="target-position">—</dd></div>
+          <div><dt>误差 <span>mm</span></dt><dd id="tracking-error">—</dd></div>
+          <div><dt>球速 <span>mm/s</span></dt><dd id="ball-speed">—</dd></div>
+          <div><dt>回传舵角 <span>°</span></dt><dd id="servo-pose">—</dd></div>
+        </dl>
+        <button type="button" class="button quiet" id="export" disabled>导出 CSV</button>
+      </section>
+
+      <div class="waveforms" aria-label="最近八秒位置曲线">
+        <section><header><h2>X 位置 <small>mm</small></h2><p><i></i>实际 <i></i>目标</p></header><canvas id="trace-x" aria-label="X 轴位置与目标曲线"></canvas></section>
+        <section><header><h2>Y 位置 <small>mm</small></h2><p>最近 8 秒</p></header><canvas id="trace-y" aria-label="Y 轴位置与目标曲线"></canvas></section>
+      </div>
+
+      <footer class="footer">
+        <span id="status" role="status">正在连接控球程序</span>
+        <span class="keyboard"><kbd>Esc</kbd> 停止</span>
+        <button type="button" class="text-button" id="exit">退出</button>
+      </footer>
+    </section>
+
+    <aside class="inspector" aria-label="球台操作">
+      <section class="inspector-section">
+        <h2>演示模式</h2>
+        <div class="modes" aria-label="演示模式">
+          <button type="button" data-mode="click" aria-pressed="true"><span class="symbol point-symbol"></span>定点</button>
+          <button type="button" data-mode="circle" aria-pressed="false"><span class="symbol circle-symbol"></span>圆</button>
+          <button type="button" data-mode="eight" aria-pressed="false"><span class="symbol eight-symbol" aria-hidden="true">∞</span>八字</button>
+          <button type="button" data-mode="u" aria-pressed="false"><span class="symbol stroke-symbol" aria-hidden="true">∿</span>手绘</button>
+        </div>
+        <p id="mode-hint" class="hint">启动后在框内点选目标，或使用预设点。</p>
+        <div class="mode-options">
+          <button type="button" class="button" id="preset-right" disabled>右上目标</button>
+          <button type="button" class="button" id="preset-center" disabled>回板心</button>
+          <button type="button" class="button" id="clear" hidden disabled>清空手绘笔迹</button>
+        </div>
+        <div class="actions">
+          <button type="button" class="button primary" id="start" disabled>启动定点</button>
+          <button type="button" class="button stop" id="stop">停止 / Esc</button>
+        </div>
+      </section>
+
+      <section class="inspector-section">
+        <h2>水平舵角与标定</h2>
+        <form id="level-form">
+          <div class="axis-inputs">
+            <label>X 轴 <small>°</small><input id="level-x" type="number" min="-24" max="24" step="any" required></label>
+            <label>Y 轴 <small>°</small><input id="level-y" type="number" min="-24" max="24" step="any" required></label>
+          </div>
+          <div class="actions">
+            <button class="button" id="level-apply" type="submit">应用水平角</button>
+            <button class="button" id="calibrate" type="button">重选四角</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="inspector-section gains">
+        <h2>在线调参</h2>
+        <label for="gain-p">P 推力 <output id="read-p">—</output></label>
+        <input id="gain-p" type="range" min="0.25" max="0.65" step="0.01" disabled>
+        <label for="gain-d">D 制动 <output id="read-d">—</output></label>
+        <input id="gain-d" type="range" min="0" max="0.55" step="0.01" disabled>
+      </section>
+    </aside>
+  </main>
+</body>
+</html>

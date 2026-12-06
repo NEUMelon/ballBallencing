@@ -1,0 +1,115 @@
+{
+  "version": "B-precise",
+  "stage": "click",
+  "level": [
+    -21.0,
+    -12.0
+  ],
+  "gain_p": 0.4,
+  "gain_d": 0.55,
+  "start_position": [
+    -5.961999173895094,
+    4.905410987195353
+  ],
+  "start_velocity_mm_s": 0.21945042763705114,
+  "goal_from_center": [
+    0.0,
+    0.0
+  ],
+  "stroke": {
+    "points_mm": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        56.28303527832031,
+        -61.15892028808594
+      ],
+      [
+        48.087310791015625,
+        33.63789367675781
+      ],
+      [
+        -44.28651428222656,
+        31.487899780273438
+      ],
+      [
+        -54.25434875488281,
+        -53.91960906982422
+      ],
+      [
+        1.35308837890625,
+        -10.64215087890625
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ]
+    ],
+    "start": 0.0,
+    "end": 42.434999999998766,
+    "period": 40.434999999998766,
+    "dt": 0.02,
+    "version": 1
+  },
+  "draw_profile": {
+    "p": 3.35,
+    "d": 1.36,
+    "i": 0.035,
+    "offset": [
+      0.5,
+      0.17
+    ],
+    "map": [
+      [
+        0.05,
+        -0.42
+      ],
+      [
+        0.24,
+        -0.04
+      ]
+    ],
+    "feed": 1.08,
+    "accel": 1.16,
+    "fit": 0.062,
+    "mix": 0.8,
+    "relax": 0,
+    "govern": 0,
+    "couple": 0.7,
+    "normal": 0,
+    "rolling": true,
+    "lead": 0.08,
+    "filter": 0.22,
+    "speed": 37,
+    "dwell_ends": [
+      10.7,
+      21.2,
+      28.8
+    ],
+    "stage": "click",
+    "hold_revision": "rest2",
+    "settling_trim_revision": 1
+  },
+  "precision_override": {
+    "p_scale": 3.35,
+    "d_scale": 1.36,
+    "integral_rate": 0.035,
+    "bias_limit_deg": 4.5,
+    "smoothing": 0.22,
+    "lookahead_s": 0.035,
+    "stall_trim": false
+  },
+  "end_message": "本轮结束，继续控制板心",
+  "vision": "local two-threshold recovery v2",
+  "file": "draw-e4a44c44"
+}

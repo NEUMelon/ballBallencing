@@ -1,0 +1,12 @@
+LR 0x20000400 0x4400 {
+    RO 0x20000400 {
+        probe.o (RESET, +First)
+        .ANY (+RO)
+    }
+    RW +0 {
+        .ANY (+RW +ZI)
+    }
+}
+ScatterAssert(ImageLimit(RW) <= 0x20004800)
+
+

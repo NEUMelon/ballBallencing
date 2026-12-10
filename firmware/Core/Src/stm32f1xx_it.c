@@ -68,6 +68,7 @@ extern UART_HandleTypeDef huart2;
 /**
   * @brief This function handles Non maskable interrupt.
   */
+/* 用途待核实（保留的异常向量入口）。内核在不可屏蔽中断时进入；当前处理停在循环中。常规串口收包走 USART2_IRQHandler。 */
 void NMI_Handler(void)
 {
   /* USER CODE BEGIN NonMaskableInt_IRQn 0 */
@@ -83,6 +84,7 @@ void NMI_Handler(void)
 /**
   * @brief This function handles Hard fault interrupt.
   */
+/* 用途待核实（保留的异常向量入口）。内核在硬故障时进入；当前处理停在循环中。常规串口收包走 USART2_IRQHandler。 */
 void HardFault_Handler(void)
 {
   /* USER CODE BEGIN HardFault_IRQn 0 */
@@ -98,6 +100,7 @@ void HardFault_Handler(void)
 /**
   * @brief This function handles Memory management fault.
   */
+/* 用途待核实（保留的异常向量入口）。内核在内存管理故障时进入；当前处理停在循环中。常规串口收包走 USART2_IRQHandler。 */
 void MemManage_Handler(void)
 {
   /* USER CODE BEGIN MemoryManagement_IRQn 0 */
@@ -113,6 +116,7 @@ void MemManage_Handler(void)
 /**
   * @brief This function handles Prefetch fault, memory access fault.
   */
+/* 用途待核实（保留的异常向量入口）。内核在总线访问故障时进入；当前处理停在循环中。常规串口收包走 USART2_IRQHandler。 */
 void BusFault_Handler(void)
 {
   /* USER CODE BEGIN BusFault_IRQn 0 */
@@ -128,6 +132,7 @@ void BusFault_Handler(void)
 /**
   * @brief This function handles Undefined instruction or illegal state.
   */
+/* 用途待核实（保留的异常向量入口）。内核在用法故障时进入；当前处理停在循环中。常规串口收包走 USART2_IRQHandler。 */
 void UsageFault_Handler(void)
 {
   /* USER CODE BEGIN UsageFault_IRQn 0 */
@@ -143,6 +148,7 @@ void UsageFault_Handler(void)
 /**
   * @brief This function handles Debug monitor.
   */
+/* 用途待核实（保留的异常向量入口）。内核在调试监视异常时进入；当前处理体为空。常规串口收包走 USART2_IRQHandler。 */
 void DebugMon_Handler(void)
 {
   /* USER CODE BEGIN DebugMonitor_IRQn 0 */
@@ -156,6 +162,8 @@ void DebugMon_Handler(void)
 /**
   * @brief This function handles System tick timer.
   */
+/* 正式演示使用。系统节拍中断调用 HAL_IncTick 累加毫秒计数，供 HAL_Delay/GetTick 使用。
+ * 本配置仅在调度器已启动时转给 FreeRTOS 节拍；正式 main 直接执行 while(1)。 */
 void SysTick_Handler(void)
 {
   /* USER CODE BEGIN SysTick_IRQn 0 */
@@ -185,6 +193,7 @@ void SysTick_Handler(void)
 /**
   * @brief This function handles RCC global interrupt.
   */
+/* 用途待核实。HAL_MspInit 在 NVIC 开启 RCC_IRQn，这个单独的时钟中断入口当前没有处理动作。 */
 void RCC_IRQHandler(void)
 {
   /* USER CODE BEGIN RCC_IRQn 0 */
@@ -198,6 +207,9 @@ void RCC_IRQHandler(void)
 /**
   * @brief This function handles USART2 global interrupt.
   */
+/* 正式演示使用。启动文件的 USART2 向量指向此处。RXNE 置位且中断已使能时，
+ * NVIC 进入本函数，传 huart2 给 HAL_UART_IRQHandler。正常接收分支在 HAL 内部读 DR，
+ * 把字节写入登记的地址；本次请求长度为 1，于是在中断内调用 main.c 的 HAL_UART_RxCpltCallback。 */
 void USART2_IRQHandler(void)
 {
   /* USER CODE BEGIN USART2_IRQn 0 */

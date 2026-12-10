@@ -54,6 +54,7 @@ void UsageFault_Handler(void);
 void DebugMon_Handler(void);
 void SysTick_Handler(void);
 void RCC_IRQHandler(void);
+/* 正式演示使用。向量名称必须与启动文件一致；HAL 接收完成回调另在 main.c 实现。 */
 void USART2_IRQHandler(void);
 /* USER CODE BEGIN EFP */
 

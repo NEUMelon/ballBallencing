@@ -56,6 +56,8 @@
 void vApplicationGetIdleTaskMemory( StaticTask_t **ppxIdleTaskTCBBuffer, StackType_t **ppxIdleTaskStackBuffer, uint32_t *pulIdleTaskStackSize );
 
 /* USER CODE BEGIN GET_IDLE_TASK_MEMORY */
+/* 用途待核实（可选 RTOS 接口）。若启动调度器，内核可通过下面的回调取得空闲任务的静态栈和 TCB。
+ * 正式 main 没有启动调度器，控制计算在 while(1) 内运行。 */
 static StaticTask_t xIdleTaskTCBBuffer;
 static StackType_t xIdleStack[configMINIMAL_STACK_SIZE];
 

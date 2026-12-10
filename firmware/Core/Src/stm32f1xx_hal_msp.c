@@ -60,6 +60,7 @@
 /**
   * Initializes the Global MSP.
   */
+/* 正式演示使用。上电 HAL_Init 回调本工程入口，打开 AFIO/PWR 时钟，设置中断优先级和调试引脚复用，再返回 HAL。 */
 void HAL_MspInit(void)
 {
 
@@ -94,6 +95,7 @@ void HAL_MspInit(void)
   * @param hi2c: I2C handle pointer
   * @retval None
   */
+/* 其他模式使用。I2C2 启用时，HAL 回调此处配置 PB10/PB11 和外设时钟；正式 main 跳过 I2C2。 */
 void HAL_I2C_MspInit(I2C_HandleTypeDef* hi2c)
 {
   GPIO_InitTypeDef GPIO_InitStruct = {0};
@@ -129,6 +131,7 @@ void HAL_I2C_MspInit(I2C_HandleTypeDef* hi2c)
   * @param hi2c: I2C handle pointer
   * @retval None
   */
+/* 用途待核实。对应外设的 HAL 反初始化路径会回调此处释放资源；正式 main 没有调用该反初始化流程。 */
 void HAL_I2C_MspDeInit(I2C_HandleTypeDef* hi2c)
 {
   if(hi2c->Instance==I2C2)
@@ -160,6 +163,7 @@ void HAL_I2C_MspDeInit(I2C_HandleTypeDef* hi2c)
   * @param htim_base: TIM_Base handle pointer
   * @retval None
   */
+/* 正式演示使用（启动配置）。HAL_TIM_Base_Init 为 TIM1 调用此处开时钟；TIM2 的时钟在 Servo_Init 中单独开启。 */
 void HAL_TIM_Base_MspInit(TIM_HandleTypeDef* htim_base)
 {
   if(htim_base->Instance==TIM1)
@@ -183,6 +187,7 @@ void HAL_TIM_Base_MspInit(TIM_HandleTypeDef* htim_base)
   * @param htim_base: TIM_Base handle pointer
   * @retval None
   */
+/* 用途待核实。对应外设的 HAL 反初始化路径会回调此处释放资源；正式 main 没有调用该反初始化流程。 */
 void HAL_TIM_Base_MspDeInit(TIM_HandleTypeDef* htim_base)
 {
   if(htim_base->Instance==TIM1)
@@ -205,6 +210,8 @@ void HAL_TIM_Base_MspDeInit(TIM_HandleTypeDef* htim_base)
   * @param huart: UART handle pointer
   * @retval None
   */
+/* 正式演示使用。main 的 HAL_UART_Init 在初始化 huart2 时回调到此：给 USART2 供时钟、设 PA2/TX 和 PA3/RX、使能 USART2_IRQn。
+ * NVIC 放行中断后，还需 main 用 HAL_UART_Receive_IT 登记接收缓冲区并让外设产生 RXNE 中断。USART1 分支供其他配置。 */
 void HAL_UART_MspInit(UART_HandleTypeDef* huart)
 {
   GPIO_InitTypeDef GPIO_InitStruct = {0};
@@ -274,6 +281,7 @@ void HAL_UART_MspInit(UART_HandleTypeDef* huart)
   * @param huart: UART handle pointer
   * @retval None
   */
+/* 用途待核实。对应外设的 HAL 反初始化路径会回调此处释放资源；正式 main 没有调用该反初始化流程。 */
 void HAL_UART_MspDeInit(UART_HandleTypeDef* huart)
 {
   if(huart->Instance==USART1)

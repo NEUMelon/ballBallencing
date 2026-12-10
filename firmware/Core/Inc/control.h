@@ -9,6 +9,8 @@
 #include "stm32f1xx_hal.h"
 #include "math.h"
 
+/* 正式演示使用。PID_X/PID_Y 各持有一份；位置 cm，current_V 为轴向球速反馈 cm/s，
+ * prop、integral、derivative、prev_output 均为角度 °。历史输出被下一轮 EMA 使用。 */
 typedef struct{
 	float kp,ki,kd;
 	float integral;
@@ -50,7 +52,7 @@ typedef struct {
     float Ki[2][2];
 } LQR_Controller;
 
-// -------------------MPC Configuration----------------------------
+/* 用途待核实。保留的 MPC 宏、状态与声明；当前 Control_Loop 没有 MPC 分支。 */
 #define PREDICTION_HORIZON 10
 #define CONTROL_HORIZON 2
 #define SAMPLE_TIME_MS 22
@@ -83,6 +85,7 @@ void Control_Loop();
 void Control_PID(PIDController* pid,float setpoint, float measurement, float* output);
 void Control_update_parameters();
 void Control_Reset();
+/* 用途待核实。两个容差接口在此声明；正式容差从 dataHandler.tolerance 读取。 */
 float compute_tolerance_X();
 float compute_tolerance_Y();
 float Read_Float_From_Flash(uint32_t address, float default_val);

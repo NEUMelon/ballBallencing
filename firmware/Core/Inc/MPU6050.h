@@ -24,6 +24,7 @@ typedef struct {
     I2C_HandleTypeDef *hi2c;
 } MPU6050_HandleTypeDef;
 
+/* 其他模式使用。这里的加速度/角速度是板上 IMU 量；本版视觉闭环未调用这些接口。 */
 HAL_StatusTypeDef MPU6050_Init(MPU6050_HandleTypeDef *mpu);
 HAL_StatusTypeDef MPU6050_ReadAccel(MPU6050_HandleTypeDef *mpu, int16_t* accelData);
 HAL_StatusTypeDef MPU6050_ReadGyro(int16_t* gyroData);

@@ -68,13 +68,18 @@ static void MX_USART1_UART_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 #define RX_BUFFER_SIZE  256
-//uint8_t rx_buffer[RX_BUFFER_SIZE];
-//static uint8_t bufferIndex=0;
+/* USART2 一次只收一个字节，同一帧要经历 100 次接收完成回调。
+ * 搜索帧头时 prev_byte 记住前一字节，用来跨回调识别 AA 55。
+ * 同步后 sync_found 保持为真，rx_index 指向下一次交给 HAL 的写入槽；
+ * rx_buffer 保存已收部分，直到能够校验完整的 97 字节载荷。 */
 static uint8_t rx_buffer[PACKET_SIZE + 3];  // Data + 2 start bytes + 1 checksum
 static uint16_t rx_index = 0;
+/* 跨回调的解析状态：false 扫描帧头，true 按固定帧长接收。 */
 static bool sync_found = false;
 static uint8_t prev_byte = 0;
 HAL_StatusTypeDef status;
+/* 中断逐字段写入最近的有效载荷，主循环反复读取同一对象。
+ * 这里没有队列、双缓冲或读侧临界区，一轮控制跨多次读取时可能遇到新帧。 */
 DataHandler dataHandler;
 MPU6050_HandleTypeDef mpu;
 /* USER CODE END 0 */
@@ -83,6 +88,9 @@ MPU6050_HandleTypeDef mpu;
   * @brief  The application entry point.
   * @retval int
   */
+/* 正式演示使用。Reset_Handler 完成 C 运行时初始化后进入 main。
+ * 先配置时钟、GPIO、TIM1、USART2，挂接首字节接收，再启动舵机 TIM2、等待 1 s。
+ * 最后初始化共享 dataHandler 与控制器；进入 while(1) 后每轮按当前模式分发。 */
 int main(void)
 {
 
@@ -96,14 +104,12 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-   // PA1
   /* USER CODE END Init */
 
   /* Configure the system clock */
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
-   // PA0
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -118,27 +124,9 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-//  mpu.hi2c = &hi2c2;
-//  status = MPU6050_Init(&mpu);
-//    if (status != HAL_OK) {
-//  	  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET);
-//  	  while (status) {
-//  	          UART_sendString("Unable to initialize IMU Sensor: MPU6050, retrying...\n");
-//  	          status = MPU6050_Init(&mpu);
-//  	          HAL_Delay(2000);
-//  	      }
-//    }
+  /* 登记接收地址和长度并开启接收中断，main 随即往下走。下一字节由 USART2_IRQHandler 接手。
+   * 启动等待期间到达的帧可能被稍后的 DataHandler_Init/Reset 清掉。 */
   status = HAL_UART_Receive_IT(&huart2, &rx_buffer[rx_index], 1);
-//  if (status != HAL_OK) {
-//	HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET);
-//	while (status) {
-//		UART_sendString("UART Receive Interrupt Enable Error\n");
-//		status = HAL_UART_Receive_IT(&huart2, &rx_buffer[rx_index], 1);
-//		HAL_Delay(2000);
-//
-//		}
-//    }
-  //MPU6050_Calibrate();
   Servo_Init();
   HAL_Delay(1000);
   DataHandler_Init(&dataHandler);
@@ -151,11 +139,6 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 	  updateController_noUpdate();
-	  //HAL_Delay(1);
-	  //HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_0);
-
-
-
   }
   /* USER CODE END 3 */
 }
@@ -164,6 +147,8 @@ int main(void)
   * @brief System Clock Configuration
   * @retval None
   */
+/* 正式演示使用。main 配置 HSI 8 MHz ÷ 2 × 16 得到 64 MHz 系统时钟。
+ * APB1 二分频后为 32 MHz，TIM2 时钟倍频回 64 MHz，供 Servo_Init 设置周期。 */
 void SystemClock_Config(void)
 {
   RCC_OscInitTypeDef RCC_OscInitStruct = {0};
@@ -203,6 +188,7 @@ void SystemClock_Config(void)
   * @param None
   * @retval None
   */
+/* 其他模式使用（IMU 配套）。启用时通过 HAL 初始化 I2C2，供 MPU6050 读写；正式 main 未调用。 */
 static void MX_I2C2_Init(void)
 {
 
@@ -237,6 +223,7 @@ static void MX_I2C2_Init(void)
   * @param None
   * @retval None
   */
+/* 正式演示使用（启动配置）。main 初始化 TIM1 基本计数器；舵机的周期和比较值另在 servo.c 的 TIM2 中设置。 */
 static void MX_TIM1_Init(void)
 {
 
@@ -284,6 +271,7 @@ static void MX_TIM1_Init(void)
   * @param None
   * @retval None
   */
+/* 其他模式使用（蓝牙配置配套）。若启用则配置 huart1，供 HC05_SendCommand 回显；正式 main 未调用。 */
 static void MX_USART1_UART_Init(void)
 {
 
@@ -317,6 +305,7 @@ static void MX_USART1_UART_Init(void)
   * @param None
   * @retval None
   */
+/* 正式演示使用。main 将 huart2 设为 921600 bit/s、8N1、收发双向；HAL_UART_Init 调用工程的 HAL_UART_MspInit 配置引脚和 NVIC。 */
 static void MX_USART2_UART_Init(void)
 {
 
@@ -350,6 +339,7 @@ static void MX_USART2_UART_Init(void)
   * @param None
   * @retval None
   */
+/* 正式演示使用。main 配置 PA0/PA1 为复用推挽输出，随后 TIM2 的 CH1/CH2 波形从这两个引脚送往舵机。 */
 static void MX_GPIO_Init(void)
 {
   GPIO_InitTypeDef GPIO_InitStruct = {0};
@@ -383,6 +373,7 @@ static void MX_GPIO_Init(void)
 /* USER CODE BEGIN 4 */
 char rx_buffer2[128];
 
+/* 其他模式使用。initHC 配置 HC-05 时调用；通过指定串口发 AT 命令，将应答存入 rx_buffer2，再经 USART1 回显。 */
 void HC05_SendCommand(UART_HandleTypeDef *hc05_uart, const char *cmd) {
     HAL_UART_Transmit(hc05_uart, (uint8_t*)cmd, strlen(cmd), HAL_MAX_DELAY);
     memset(rx_buffer2, 0, sizeof(rx_buffer2));
@@ -394,6 +385,7 @@ void HC05_SendCommand(UART_HandleTypeDef *hc05_uart, const char *cmd) {
     HAL_Delay(100);
 }
 
+/* 其他模式使用。蓝牙配置入口，改写 huart2 的波特率并调用 HC05_SendCommand；正式 main 的调用已注释。 */
 void initHC() {
     huart2.Init.BaudRate = 38400;
     HAL_UART_Init(&huart2);
@@ -407,6 +399,7 @@ void initHC() {
     HAL_UART_Init(&huart2);
     HC05_SendCommand(&huart2, "AT\r\n");
 }
+/* 用途待核实。此入口按 newDataAvailable 消费更新，清标志再进入分发函数。正式 while(1) 直接调用下一个函数。 */
 void updateController(void) {
 
 	static DataHandler* handler = &dataHandler;
@@ -415,6 +408,9 @@ void updateController(void) {
         updateController_noUpdate();
     }
 }
+/* 正式演示使用。主循环每转一轮读取 dataHandler.operationMode。开机 IDLE 输出零指令；
+ * 上位机 send_pose 发 MANUAL 直接设置两轴角度并回报，target_packet 发 AUTOMATIC 进入内层分发。
+ * 同一帧可以被使用多次，因此主循环、图像帧率与 50 Hz PWM 是三种时序。 */
 void updateController_noUpdate(void){
 			static DataHandler* handler = &dataHandler;
 	        switch(DataHandler_GetOperationMode(handler)) {
@@ -424,6 +420,7 @@ void updateController_noUpdate(void){
 	            	Control_Reset();
 
 	            	break;
+	            /* 其他模式使用。板端校准可试角、存入 RAM 或重置零位；正式上位机应用水平角走 MANUAL。 */
 	            case MODE_CALIBRATION:
 	            	Control_Reset();
 	            	switch(DataHandler_GetCalibrationMode(handler)){
@@ -442,6 +439,8 @@ void updateController_noUpdate(void){
 	                break;
 
 	            case MODE_AUTOMATIC: {
+                    /* 正式 target_packet 仅将 operationMode 置 3，trajectoryMode 保持 0（POINT）。
+                     * 定点和走圆都进入 Control_Loop；CIRCLE、INFINITY、PATH 为其他协议选项。 */
 	            	switch (handler->trajectoryMode) {
 	            	        case MODE_POINT:
 	            	            Control_Loop();
@@ -487,11 +486,16 @@ void updateController_noUpdate(void){
 	                break;
 	        }
 }
+/* 用途待核实。MODE_SAFE 先 Control_Reset 再到此处；当前函数体为空，没有向 TIM2 写入新的回平命令。 */
 void safeShutdownProcedure(void){
 
 }
 
 
+/* 正式演示使用。USART2_IRQHandler 经 HAL_UART_IRQHandler 在中断上下文调用此回调；
+ * HAL 已将一个字节放进上次登记的槽。识别连续 AA 55 后，每次回调推进 rx_index。
+ * 收到第 100 字节时比较 XOR，通过才把载荷交给 DataHandler_ProcessUARTData。
+ * 完整帧处理后重新搜索帧头；每次 USART2 字节回调末尾都要挂接下一字节。 */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
     if (huart->Instance == USART2) {
         uint8_t current_byte = rx_buffer[rx_index];
@@ -510,6 +514,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
             }
 
             if (rx_index == sizeof(rx_buffer)) {
+                /* [0..1] 帧头，[2..98] 载荷，[99] 校验。校验失败保留 dataHandler 旧值。 */
                 uint8_t checksum = 0;
                 for (uint16_t i = 2; i < PACKET_SIZE + 2; i++) {
                     checksum ^= rx_buffer[i];
@@ -527,22 +532,27 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
 }
 
 
+/* 正式演示使用。Control_Loop 和 MANUAL 分支将 JSON 与换行经 huart2 阻塞发回上位机。回报角度取自软件计算或请求值。 */
 void UART_sendString(char *str) {
     HAL_UART_Transmit(&huart2, (uint8_t *)str, strlen(str), HAL_MAX_DELAY);
 }
 
+/* 用途待核实。供 UART_sendNumber 输出单字符；正常控制回复走 UART_sendString。 */
 void UART_send_Char(char data) {
     HAL_UART_Transmit(&huart2, (uint8_t*)&data, 1, HAL_MAX_DELAY);
 }
+/* 用途待核实。轮询接收指定字节数到调用者缓冲区，超时 1000 ms；正式收包走单字节中断。 */
 void UART_receive_Data(char* data,uint16_t size)
 {
     HAL_UART_Receive(&huart2, (uint8_t*)data, size, 1000);
 }
 
+/* 用途待核实。发送以零结尾的文本，超时 1000 ms；未见正式控制入口调用。 */
 void UART_send_Data(char* data)
 {
     HAL_UART_Transmit(&huart2, (uint8_t*)data, strlen(data), 1000);
 }
+/* 用途待核实。将整数拆成十进制字符交给 UART_send_Char，未见正式回报路径调用。 */
 void UART_sendNumber(int32_t TxNumber) {
     if (TxNumber == 0) {
         UART_send_Char('0');
@@ -563,6 +573,7 @@ void UART_sendNumber(int32_t TxNumber) {
         UART_send_Char(buffer[i]);
     }
 }
+/* 用途待核实。按调试文本输出三个增益，调用 DataHandler_GetPID_* 和 UART_sendString；自动模式回报走 Control_Loop 的 JSON。 */
 void SendPIDValues(DataHandler* handler) {
     char buffer[32];
     snprintf(buffer, sizeof(buffer), "PID_KP: %.4f\r\n", DataHandler_GetPID_KP(handler));
@@ -583,6 +594,7 @@ void SendPIDValues(DataHandler* handler) {
   * @brief  This function is executed in case of error occurrence.
   * @retval None
   */
+/* 正式演示使用（初始化失败路径）。时钟或外设配置失败时进入，关中断并停在循环中。 */
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
@@ -602,6 +614,7 @@ void Error_Handler(void)
   * @param  line: assert_param error line source number
   * @retval None
   */
+/* 用途待核实。仅 USE_FULL_ASSERT 启用时由 HAL 断言调用，参数为源文件和行号；本实现未输出诊断。 */
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */

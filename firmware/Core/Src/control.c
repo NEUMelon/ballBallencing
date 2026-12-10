@@ -6,7 +6,6 @@
  */
 
 
-//#include "control.h"
 #include "servo.h"
 #include "control.h"
 #include "main.h"
@@ -25,6 +24,8 @@ static float PV_KP=0.75755102f;
 static float PV_KV=0.09081633f;
 static float ALPHA=0.5;
 
+/* 每轴单独保存积分和上次输出。两轴调用同一函数，但各自的状态跨主循环迭代延续。
+ * handler 在 Control_init 绑定到 main.c 的 dataHandler，接收中断会异步改写它。 */
 PIDController PID_X;
 PIDController PID_Y;
 DataHandler* handler;
@@ -62,6 +63,8 @@ float B[4][2] = {
 };
 
 
+/* 正式演示使用。main 将全局收包对象的地址传入，保存指针，启用 Cortex-M3 的 DWT 周期计数器，
+ * 初始化 X/Y 控制器及备用控制器状态。返回后由 while(1) 分发运行模式。 */
 void Control_init(DataHandler*	dataHandler){
 	if(dataHandler!=NULL){
 		handler=dataHandler;
@@ -78,6 +81,7 @@ void Control_init(DataHandler*	dataHandler){
 	UpdateTime();
 
 }
+/* 正式演示使用。Control_init 在上电时分别传入 PID_X、PID_Y，建立增益和零历史输出；运行增益由 Control_update_parameters 接手。 */
 void Control_PID_Init(PIDController* pid) {
     *pid = (PIDController){
         .kp = KP,
@@ -100,6 +104,7 @@ void Control_PID_Init(PIDController* pid) {
 PV_ControllerStates ctrl_x;
 PV_ControllerStates ctrl_y;
 
+/* 正式演示使用（状态初始化）。Control_init / Control_Reset 清两轴备用 PV 历史量；正式跟踪计算走 Control_PID。 */
 void Control_PV_Init(void) {
     ctrl_x.prev_pos_filtered = 0.0f;
     ctrl_x.prev_vel_filtered = 0.0f;
@@ -113,13 +118,16 @@ void Control_PV_Init(void) {
     ctrl_y.prev_pos = 0.0f;
     ctrl_y.prev_output = 0.0f;
 }
+/* 正式演示使用。Control_init 和 Control_Loop 锁存两次 DWT 周期数。正式 PID 的积分间隔直接取包内 dt。 */
 void UpdateTime() {
 	previousTime = currentTime;
 	currentTime = DWT->CYCCNT;
 }
+/* 用途待核实。按设计将周期间隔除以 SystemCoreClock（Hz）得到秒；当前表达式先做无符号整数除法，短间隔会截成 0，正式 PID 未调用。 */
 float GetDeltaTime() {
     return (currentTime - previousTime) / SystemCoreClock;
 }
+/* 正式演示使用（状态初始化）。Control_init/Reset 初始化备用积分 LQR 的 K、Ki、xi。LQR 运行分支实际调用下方的 Control_LQR。 */
 void LQR_Init(LQR_Controller* ctrl) {
     const float K_init[2][4] = {
         {5.6747f, 0.7304f, 0.0f, 0.0f},
@@ -134,6 +142,7 @@ void LQR_Init(LQR_Controller* ctrl) {
     memcpy(ctrl->Ki, Ki_init, sizeof(Ki_init));
     memset(ctrl->xi, 0, sizeof(ctrl->xi));
 }
+/* 用途待核实。带积分的状态反馈例程，读状态、参考与 dt（s），累积 xi 并写二维输出 u；当前 LQR 分支未调用这一实现。 */
 void LQR_Update(LQR_Controller* ctrl, const float x[4], const float r[2], float dt, float u[2]) {
     float y[2] = {x[0], x[2]};
     float e[2];
@@ -155,6 +164,7 @@ void LQR_Update(LQR_Controller* ctrl, const float x[4], const float r[2], float 
             ctrl->K[1][2]*x[2] + ctrl->K[1][3]*x[3] +
             ctrl->Ki[1][0]*ctrl->xi[0] + ctrl->Ki[1][1]*ctrl->xi[1]);
 }
+/* 其他模式使用。Control_Loop 的 LQR 分支用本轮控制量和 dt（s）做一次欧拉模型积分，将预测状态写回 x。 */
 void Control_LQR_UpdateState(float x[4], const float u[2], float dt) {
     float x_dot[4] = {0};
 
@@ -172,6 +182,7 @@ void Control_LQR_UpdateState(float x[4], const float u[2], float dt) {
     }
 }
 
+/* 其他模式使用。Control_Loop 的 LQR 分支传入两轴位置/速度状态与参考，计算 u = −K(x−r)，两个输出随后传给舵机接口。 */
 void Control_LQR(const float current_state[4], const float desired_state[4], float control_output[2]) {
     float error[4];
 
@@ -188,16 +199,9 @@ void Control_LQR(const float current_state[4], const float desired_state[4], flo
 
 bool newsetpoint=false;
 #include <math.h>
-//->adaptive pid control
+/* 其他模式使用。Control_Loop 的 MODE_PV 实际分派到本自适应 PID：按误差与速度调增益，按固定 dt=0.01 s 积分，滤波后传回每轴指令角（°）。 */
 void Control_PID2(PIDController* pid, float setpoint, float measurement, float* output) {
     float dt = 0.01f; // to be measured later after FTDI
-	//afteker takhod el dt elly been kol frame mn elcamera MSH MN ELCLOCK bta3t elSTM
-
-    // === position prediction ===
-//    float theta = (pid->prev_output / 180.0f) * 3.14f;
-//    float accel = 2.047 * sin(theta);
-//    pid->current_V = pid->current_V + accel * dt;
-//    float predicted_position = measurement + pid->current_V * dt + 0.5f * accel * dt * dt;
     float error = setpoint - measurement;
     float abs_error = fabsf(error);
     // === adaptive gain ===
@@ -251,10 +255,13 @@ void Control_PID2(PIDController* pid, float setpoint, float measurement, float* 
     *output = ALPHA * pid->prev_output + (1.0f - ALPHA) * output_raw;
     pid->prev_output = *output;
 }
-//conventional pid control
+/* 正式演示使用。每次 Control_Loop 分别以 PID_X、PID_Y 调用，输入为该轴等效参考与测量位置（cm），
+ * 速度来自包内的轴向反馈（cm/s），时间来自上位机 dt（s）。误差 e = 参考 − 测量。
+ * P、I、D 都换算为角度（°）；最终输出是送往 Servo_*_SetAngle 的舵机指令角，已含上位机编码的水平项。 */
 void Control_PID(PIDController* pid,float setpoint, float measurement, float* output){
 	//UpdateTime();
 	//dt = GetDeltaTime();
+    /* ball_detected 为 0 时清三项并返回零指令。正式上位机回到已调的水平角另用 MANUAL 帧。 */
 	if(handler->ball_detected ==0){
 		pid->derivative=0;
 		pid->integral=0;
@@ -265,19 +272,20 @@ void Control_PID(PIDController* pid,float setpoint, float measurement, float* ou
 	dt=handler->dt;
 	float error= setpoint-measurement;
 
+    /* Kp [°/cm]。正式上位机令 reference = measured + (水平角 + 相对水平的驱动角) / Kp，
+     * 故仅 P 项就能复原这两项的和。reference 的数值通常与屏幕准星坐标不同。 */
 	float prop=pid->kp*error;
 	pid->prop=prop;
+    /* Kd [°/(cm/s)]，D = −Kd × 速度反馈。此处直接阻尼球速，不对相邻误差做差分。 */
 	float derivative=(pid->kd) * (-(pid->current_V));
 	if((newsetpoint && trajectoryMode==MODE_POINT) ){
 		pid->integral=0;
 
 	}
+    /* 容差内保留 P 与已有 I，将 D 减半；容差外按 Ki [°/(cm·s)] × e × dt 积分。
+     * 正式 target_packet 发送 Ki=0。若启用非零 Ki，注意 dt 是帧间隔，而调用频率是主循环频率。 */
 	if ((fabs(error) < tolerance)) {
-//			pid->integral = 0.0f;
 			derivative*=0.5;
-//			pid->prop=0;
-//			*output=0;
-//			return;
 		}
 		else{
 			pid->integral+=(pid->ki)*(error)*dt;
@@ -291,33 +299,20 @@ void Control_PID(PIDController* pid,float setpoint, float measurement, float* ou
 	pid->prev_error=error;
 
 	float output_raw=prop+pid->integral+derivative;
-	// EMA
+	/* 输出角 = α × 上次输出角 + (1−α) × 本轮 P+I+D；α 无量纲。回报字段里的 D 随后另作处理。 */
 	*output = ALPHA * pid->prev_output + (1 - ALPHA) * output_raw;
 	pid->prev_output=*output;
 	pid->derivative=ALPHA * pid->prev_derivative + (1 - ALPHA) * pid->derivative;
 }
 
 
+/* 用途待核实。此独立位置/速度控制器用位置差和速度反馈生成并滤波舵机指令角（°）。当前 MODE_PV 分支调用 Control_PID2，未发现此函数的活动调用。 */
 void Control_PV(PV_ControllerStates* ctrl, float setpoint, float measurement, float* output) {
-//	float pos_filtered = 0.3333f * (measurement + ctrl->prev_pos) + 0.3333f * ctrl->prev_pos_filtered;
-//    float vel_filtered=0.3333f*(ctrl->prev_vel_filtered)+66.67f*PV_KV*pos_filtered-66.67f*ctrl->prev_vel_input;
-//    ctrl->prev_vel_input=PV_KV*pos_filtered;
-//    ctrl->prev_vel_filtered=vel_filtered;
-//    ctrl->prev_pos_filtered=pos_filtered;
-//    ctrl->prev_pos=measurement;
-//    float error = PV_KP*(setpoint - pos_filtered);
-//    *output = error - vel_filtered;
-//    ctrl->prev_output = *output;
 	float error = PV_KP*(setpoint - measurement);
 	*output = error - PV_KV*(ctrl->current_V);
     *output = ALPHA * ctrl->prev_output + (1.0f - ALPHA) * (*output);
     ctrl->prev_output = *output;
 
-    /*
-    char debug_buf[64];
-    snprintf(debug_buf, sizeof(debug_buf), "PV_Output=%.2f\r\n", *output);
-    UART_sendString(debug_buf);
-    */
 }
 
 LeadFilter myLead_X = {
@@ -334,6 +329,9 @@ LeadFilter myLead_Y = {
     .x_prev = 0,
     .y_prev = 0
 };
+/* 正式演示使用。自动模式的 POINT 分支在主循环调用；先刷新参数和球状态，
+ * 然后按 controlMode 计算两个输出角（°），分别交给 Servo_X_SetAngle/Y_SetAngle 写 PWM。
+ * 发回的 Servo_X/Y 是限幅和机械零位换算之前的计算值；kp_x、kd_x、ki_x 等字段装的是各项贡献而非增益。 */
 void Control_Loop(){
 	ControlMode controlMode=handler->controlMode;
 	UpdateTime();
@@ -391,9 +389,9 @@ void Control_Loop(){
 	UART_sendString(debug_buf2);
 	UART_sendString("\r\n");
 	memset(debug_buf2, 0, sizeof(debug_buf2));
-	//HAL_Delay(17); //we already use rtos no neeeeed for delay
 
 }
+/* 其他模式使用。MODE_CUSTOM2 各轴调用一次，用位置误差与上一轮的 x_prev/y_prev 作差分滤波，保存历史并返回角度指令。 */
 void LeadCompensator_Update(LeadFilter* comp, float setpoint, float measurement, float* output) {
 	float input=setpoint - measurement;
     *output = comp->b0 * input + comp->b1 * comp->x_prev - comp->a1 * comp->y_prev;
@@ -404,6 +402,9 @@ void LeadCompensator_Update(LeadFilter* comp, float setpoint, float measurement,
 float prev_setpoint_x=0.0f;
 float prev_setpoint_y=0.0f;
 
+/* 正式演示使用。Control_Loop 每轮从共享 handler 读取位置、两轴速度及参数。
+ * POINT/PATH 从包中取等效目标；板内生成圆/八字时沿用轨迹函数刚写入的 desired_X/Y。
+ * 换点检测先比较上轮缓存，再取本轮目标；PID_X/Y 先取缓存的增益，新包里的增益留给下一轮迭代。 */
 void Control_update_parameters(){
 	if(desired_X!=prev_setpoint_x || desired_Y!=prev_setpoint_y){
 		newsetpoint=true;
@@ -427,6 +428,8 @@ void Control_update_parameters(){
 	current_X = handler->currentX;
 	current_Y = handler->currentY;
 
+    /* PID 模式下，X 从 PID_KP/KD 槽取增益，Y 借用 PV_KP/KV，Ki 共用。
+     * 负增益代表沿用缓存。球速及 ALPHA 则在本轮直接更新。 */
 	if(handler->controlMode==MODE_PID){
 		PID_X.kp = KP;
 		PID_X.ki = KI;
@@ -466,9 +469,12 @@ void Control_update_parameters(){
 	// Flash_Write_Control_Parameters();
 }
 
+/* 下列板端轨迹共享相位 angle_rad（rad）和上次更新时间（ms），跨轮保留才能接着上一点向前走。 */
 static uint32_t last_update_time = 0;
 static float angle_rad = 0.0f;
 
+/* 其他模式使用。仅协议 MODE_CIRCLE 才在板内按毫秒节拍推进相位（rad/s × s），以 r·cos 和 r·sin 写参考位置后交 Control_Loop。
+ * 正式演示的圆由上位机规划，板端收 POINT 帧。 */
 void generate_circle_points() {
     uint32_t current_time = HAL_GetTick();
     uint32_t elapsed_time = current_time - last_update_time;
@@ -490,6 +496,7 @@ void generate_circle_points() {
     }
 }
 
+/* 其他模式使用。MODE_INFINITY 按同一计时推进相位，用 r·sin 与 r·sin·cos 写两轴参考后调用 Control_Loop。 */
 void generate_infinity_points() {
     uint32_t current_time = HAL_GetTick();
     uint32_t elapsed_time = current_time - last_update_time;
@@ -511,6 +518,7 @@ void generate_infinity_points() {
     }
 }
 
+/* 正式演示使用。IDLE 和 MANUAL（也包括校准/SAFE）在切换分发时调用，清积分及历史输出；此实现用 X 当前的三项增益初始化两个 PID，再复位备用状态。 */
 void Control_Reset(){
     float kp = PID_X.kp;
     float ki = PID_X.ki;
@@ -538,6 +546,7 @@ void Control_Reset(){
 
 
 
+/* 用途待核实。将六个控制参数写入预设 Flash 页，正式参数刷新处的调用已注释。 */
 void Flash_Write_Control_Parameters() {
     HAL_FLASH_Unlock();
     FLASH_EraseInitTypeDef EraseInitStruct;
@@ -555,6 +564,7 @@ void Flash_Write_Control_Parameters() {
     HAL_FLASH_Lock();
 }
 
+/* 用途待核实。借助 Read_Float_From_Flash 装入增益和滤波系数；Control_init 里的调用已注释。 */
 void Flash_Read_Control_Parameters() {
     KP = Read_Float_From_Flash(FLASH_CONTROL_ADDRESS,KP);
     KI = Read_Float_From_Flash(FLASH_CONTROL_ADDRESS + 4,KI);
@@ -565,6 +575,7 @@ void Flash_Read_Control_Parameters() {
     ALPHA = Read_Float_From_Flash(FLASH_CONTROL_ADDRESS + 20, ALPHA);
 }
 
+/* 用途待核实。Flash_Read_Control_Parameters 调用；擦除态 0xFFFFFFFF 返回给定默认值，否则把该字解释为 float。 */
 float Read_Float_From_Flash(uint32_t address, float default_val) {
     uint32_t val = *(uint32_t*)address;
     return (val == 0xFFFFFFFF) ? default_val : *(float*)&val;

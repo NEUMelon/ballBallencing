@@ -111,8 +111,8 @@ void SystemClock_Config(void)
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
   RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
-  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI_DIV2;
-  RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL16;
+  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI_DIV2;  /* 内部振荡器 HSI 为 8 MHz，先除以 2，送给锁相环的是 4 MHz。 */
+  RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL16;  /* 锁相环再乘以 16，输出 64 MHz。 */
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
     Error_Handler();
@@ -121,9 +121,9 @@ void SystemClock_Config(void)
   /* 设置内核和外设总线分频。 */
   RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
                               |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
-  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
-  RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
-  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;
+  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;  /* 选这一路 64 MHz 作系统时钟。 */
+  RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;  /* 不分频，AHB 时钟仍为 64 MHz。 */
+  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;  /* APB1 总线为 32 MHz。F103 的 APB1 分频系数大于 1 时，该总线上的定时器取两倍总线时钟，所以 TIM2 得到 64 MHz。 */
   RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
 
   if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_2) != HAL_OK)

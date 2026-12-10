@@ -12,9 +12,9 @@ void Servo_Init(void) {
     TIM_OC_InitTypeDef sConfigOC = {0};
     __HAL_RCC_TIM2_CLK_ENABLE();
     htim2.Instance = TIM2;
-    htim2.Init.Prescaler = 63;
+    htim2.Init.Prescaler = 63;  /* 预分频系数为 PSC + 1，即 64。64 MHz ÷ 64 = 1 MHz，每 1 µs 计数一次。 */
     htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
-    htim2.Init.Period = 19999;
+    htim2.Init.Period = 19999;  /* 从 0 数到 19999 共 20000 拍，因此两路 PWM 的周期都是 20000 µs = 20 ms。 */
     htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
     htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
     HAL_TIM_PWM_Init(&htim2);

@@ -1,14 +1,8 @@
-/*
- * data_handler.c
- *
- *  Created on: Mar 30, 2025
- *      Author: study
- */
+/* 作者 study，创建于 2025 年 3 月 30 日。 */
 
 #include "data_handler.h"
 #include <string.h>
 #include "main.h"
-
 
 static void parseDataPacket(DataHandler* handler, uint8_t* data);
 static void handleError(DataHandler* handler, ErrorCode error);
@@ -66,7 +60,6 @@ static void parseDataPacket(DataHandler* handler, uint8_t* data) {
     handler->controlMode =ctrlMode;
     handler->trajectoryMode =trajMode;
 
-
     /* 40..47：MANUAL 两轴舵机指令（°）。 */
     memcpy(&handler->manualAngleX, ptr, sizeof(float)); ptr += sizeof(float);
     memcpy(&handler->manualAngleY, ptr, sizeof(float)); ptr += sizeof(float);
@@ -110,16 +103,13 @@ void DataHandler_Reset(DataHandler* handler) {
     handler->calibAngleX = 0.0f;
     handler->calibAngleY = 0.0f;
 
-
     handler->operationMode = MODE_IDLE;
     handler->calibrationMode = MODE_IDLE;
     handler->controlMode = MODE_PID;
     handler->trajectoryMode = MODE_POINT;
 
-
     handler->manualAngleX = 0.0f;
     handler->manualAngleY = 0.0f;
-
 
     handler->currentX = 0.0f;
     handler->currentY = 0.0f;
@@ -131,7 +121,7 @@ void DataHandler_Reset(DataHandler* handler) {
     handler->PV_KV = 0.0f;
     handler->ALPHA = 0.0f;
     handler->dt = 0.0f;
-    // Status
+
     handler->lastError = ERROR_NONE;
     handler->newDataAvailable = false;
 }
@@ -302,4 +292,3 @@ float DataHandler_GetALPHA(const DataHandler* handler){
 TrajectoryMode DataHandler_GetTrajectoryMode(const DataHandler* handler){
 	return handler != NULL ? handler->trajectoryMode : false;
 }
-

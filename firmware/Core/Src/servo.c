@@ -3,8 +3,6 @@
 #include "MPU6050.h"
 #define FLASH_CALIBRATION_ADDRESS  0x0800F800
 
-
-
 TIM_HandleTypeDef htim2;
 char debug_buf[64];
 /* 固件自身的机械零位修正（°）。Servo_Init 会覆盖这里的起始值。
@@ -38,13 +36,11 @@ void Servo_Init(void) {
     HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2);
     X_REF=5.4f;
     Y_REF=-5.4f;
-    //Flash_Read_Calibration();
+
     Servo_X_SetAngle(0);
     Servo_Y_SetAngle(0);
 
 }
-
-
 
 /* 正式演示使用。Servo_Init、IDLE、MANUAL 或 Control_Loop 将 X 舵机指令角（°）传到这里。
  * 先限在 ±35°，再加 X_REF、90° 和 pitch。实机主线未启用 IMU 更新，pitch 为 0。
@@ -52,7 +48,7 @@ void Servo_Init(void) {
 void Servo_X_SetAngle(float angle) {
 	if (angle < SERVO_MIN_ANGLE) angle =SERVO_MIN_ANGLE ;
 	if (angle > SERVO_MAX_ANGLE ) angle = SERVO_MAX_ANGLE ;
-	//MPU6050_CalculatePitchRoll(&pitch, &roll);
+
     angle+=X_REF+90+pitch;
     uint32_t pulse = 500 + (angle / 180.0) * 2000;
     /* HAL 配置 PWM 通道时启用 CCR 预装载。硬件在更新事件装入比较值，CPU 无需逐个翻转脉冲。 */
@@ -65,7 +61,7 @@ void Servo_X_SetAngle(float angle) {
 void Servo_Y_SetAngle(float angle) {
 	if (angle < SERVO_MIN_ANGLE) angle =SERVO_MIN_ANGLE ;
 	if (angle > SERVO_MAX_ANGLE ) angle = SERVO_MAX_ANGLE ;
-	//MPU6050_CalculatePitchRoll(&pitch, &roll);
+
     angle+=Y_REF+90+roll;
     uint32_t pulse = 500 + (angle / 180.0) * 2000;
     __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, pulse);
@@ -91,17 +87,15 @@ void Servo_Y_Calib(float angle) {
     __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, pulse);
 }
 
-
-/* 其他模式使用。板端 MODE_SAVE 把上次试调的 current_x 作为 X_REF（°）留在 RAM；Flash 写入调用已注释。 */
+/* 其他模式使用。板端 MODE_SAVE 把上次试调的 current_x 作为 X_REF（°）留在 RAM；此分支仅更新内存。 */
 void Servo_X_Save_Calib(void){
     X_REF=current_x;
-    //Flash_Write_Calibration();
+
 }
 
 /* 其他模式使用。板端 MODE_SAVE 把 current_y 作为 Y_REF（°）留在 RAM，后续 Y 角度命令使用这个零位。 */
 void Servo_Y_Save_Calib(void){
     Y_REF=current_y;
-    //Flash_Write_Calibration();
 
 }
 
@@ -111,7 +105,7 @@ void Servo_Reset_Calib(void){
     Y_REF=0;
     current_x=0;
     current_y=0;
-    //Flash_Write_Calibration();
+
 }
 /* 用途待核实。擦除指定页再写两轴零位，校准分支当前未启用其调用。 */
 void Flash_Write_Calibration() {
@@ -138,4 +132,3 @@ void Flash_Read_Calibration() {
         Y_REF = *(float*)&storedY;
     }
 }
-

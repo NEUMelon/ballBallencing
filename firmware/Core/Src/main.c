@@ -1,11 +1,5 @@
 /* USER CODE BEGIN Header */
-/**
-  ******************************************************************************
-  * @file           : main.c
-  * @brief          : Main program body
-  ******************************************************************************
-  * @attention
-  *
+/* 程序入口、串口接收与模式分发。
   * Copyright (c) 2025 STMicroelectronics.
   * All rights reserved.
   *
@@ -16,10 +10,9 @@
   ******************************************************************************
   */
 /* USER CODE END Header */
-/* Includes ------------------------------------------------------------------*/
+
 #include "main.h"
 
-/* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "servo.h"
 #include "data_handler.h"
@@ -28,21 +21,15 @@
 #include "math.h"
 /* USER CODE END Includes */
 
-/* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-
 /* USER CODE END PTD */
 
-/* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 /* USER CODE END PD */
 
-/* Private macro -------------------------------------------------------------*/
 /* USER CODE BEGIN PM */
-
 /* USER CODE END PM */
 
-/* Private variables ---------------------------------------------------------*/
 I2C_HandleTypeDef hi2c2;
 
 TIM_HandleTypeDef htim1;
@@ -51,10 +38,8 @@ UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-
 /* USER CODE END PV */
 
-/* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_TIM1_Init(void);
@@ -62,17 +47,15 @@ static void MX_USART2_UART_Init(void);
 static void MX_I2C2_Init(void);
 static void MX_USART1_UART_Init(void);
 /* USER CODE BEGIN PFP */
-
 /* USER CODE END PFP */
 
-/* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 #define RX_BUFFER_SIZE  256
 /* USART2 一次只收一个字节，同一帧要经历 100 次接收完成回调。
  * 搜索帧头时 prev_byte 记住前一字节，用来跨回调识别 AA 55。
  * 同步后 sync_found 保持为真，rx_index 指向下一次交给 HAL 的写入槽；
  * rx_buffer 保存已收部分，直到能够校验完整的 97 字节载荷。 */
-static uint8_t rx_buffer[PACKET_SIZE + 3];  // Data + 2 start bytes + 1 checksum
+static uint8_t rx_buffer[PACKET_SIZE + 3];
 static uint16_t rx_index = 0;
 /* 跨回调的解析状态：false 扫描帧头，true 按固定帧长接收。 */
 static bool sync_found = false;
@@ -84,10 +67,6 @@ DataHandler dataHandler;
 MPU6050_HandleTypeDef mpu;
 /* USER CODE END 0 */
 
-/**
-  * @brief  The application entry point.
-  * @retval int
-  */
 /* 正式演示使用。Reset_Handler 完成 C 运行时初始化后进入 main。
  * 先配置时钟、GPIO、TIM1、USART2，挂接首字节接收，再启动舵机 TIM2、等待 1 s。
  * 最后初始化共享 dataHandler 与控制器；进入 while(1) 后每轮按当前模式分发。 */
@@ -95,34 +74,26 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
   /* USER CODE END 1 */
 
-  /* MCU Configuration--------------------------------------------------------*/
-
-  /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
+  /* 初始化底层硬件与系统节拍，后面的毫秒延时由此计时。 */
   HAL_Init();
 
   /* USER CODE BEGIN Init */
   /* USER CODE END Init */
 
-  /* Configure the system clock */
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
   /* USER CODE END SysInit */
 
-  /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_TIM1_Init();
   MX_USART2_UART_Init();
-  //MX_I2C2_Init();
-  //MX_USART1_UART_Init();
-  /* USER CODE BEGIN 2 */
 
+  /* USER CODE BEGIN 2 */
   /* USER CODE END 2 */
 
-  /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   /* 登记接收地址和长度并开启接收中断，main 随即往下走。下一字节由 USART2_IRQHandler 接手。
    * 启动等待期间到达的帧可能被稍后的 DataHandler_Init/Reset 清掉。 */
@@ -132,7 +103,7 @@ int main(void)
   DataHandler_Init(&dataHandler);
   DataHandler_Reset(&dataHandler);
   Control_init(&dataHandler);
-  //initHC();
+
   while (1)
   {
     /* USER CODE END WHILE */
@@ -143,10 +114,6 @@ int main(void)
   /* USER CODE END 3 */
 }
 
-/**
-  * @brief System Clock Configuration
-  * @retval None
-  */
 /* 正式演示使用。main 配置 HSI 8 MHz ÷ 2 × 16 得到 64 MHz 系统时钟。
  * APB1 二分频后为 32 MHz，TIM2 时钟倍频回 64 MHz，供 Servo_Init 设置周期。 */
 void SystemClock_Config(void)
@@ -154,9 +121,6 @@ void SystemClock_Config(void)
   RCC_OscInitTypeDef RCC_OscInitStruct = {0};
   RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
 
-  /** Initializes the RCC Oscillators according to the specified parameters
-  * in the RCC_OscInitTypeDef structure.
-  */
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
   RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
@@ -168,8 +132,7 @@ void SystemClock_Config(void)
     Error_Handler();
   }
 
-  /** Initializes the CPU, AHB and APB buses clocks
-  */
+  /* 设置内核和外设总线分频。 */
   RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
                               |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
   RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
@@ -183,21 +146,14 @@ void SystemClock_Config(void)
   }
 }
 
-/**
-  * @brief I2C2 Initialization Function
-  * @param None
-  * @retval None
-  */
 /* 其他模式使用（IMU 配套）。启用时通过 HAL 初始化 I2C2，供 MPU6050 读写；正式 main 未调用。 */
 static void MX_I2C2_Init(void)
 {
 
   /* USER CODE BEGIN I2C2_Init 0 */
-
   /* USER CODE END I2C2_Init 0 */
 
   /* USER CODE BEGIN I2C2_Init 1 */
-
   /* USER CODE END I2C2_Init 1 */
   hi2c2.Instance = I2C2;
   hi2c2.Init.ClockSpeed = 100000;
@@ -213,29 +169,21 @@ static void MX_I2C2_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN I2C2_Init 2 */
-
   /* USER CODE END I2C2_Init 2 */
 
 }
 
-/**
-  * @brief TIM1 Initialization Function
-  * @param None
-  * @retval None
-  */
 /* 正式演示使用（启动配置）。main 初始化 TIM1 基本计数器；舵机的周期和比较值另在 servo.c 的 TIM2 中设置。 */
 static void MX_TIM1_Init(void)
 {
 
   /* USER CODE BEGIN TIM1_Init 0 */
-
   /* USER CODE END TIM1_Init 0 */
 
   TIM_SlaveConfigTypeDef sSlaveConfig = {0};
   TIM_MasterConfigTypeDef sMasterConfig = {0};
 
   /* USER CODE BEGIN TIM1_Init 1 */
-
   /* USER CODE END TIM1_Init 1 */
   htim1.Instance = TIM1;
   htim1.Init.Prescaler = 0;
@@ -261,26 +209,18 @@ static void MX_TIM1_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN TIM1_Init 2 */
-
   /* USER CODE END TIM1_Init 2 */
 
 }
 
-/**
-  * @brief USART1 Initialization Function
-  * @param None
-  * @retval None
-  */
 /* 其他模式使用（蓝牙配置配套）。若启用则配置 huart1，供 HC05_SendCommand 回显；正式 main 未调用。 */
 static void MX_USART1_UART_Init(void)
 {
 
   /* USER CODE BEGIN USART1_Init 0 */
-
   /* USER CODE END USART1_Init 0 */
 
   /* USER CODE BEGIN USART1_Init 1 */
-
   /* USER CODE END USART1_Init 1 */
   huart1.Instance = USART1;
   huart1.Init.BaudRate = 9600;
@@ -295,26 +235,18 @@ static void MX_USART1_UART_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN USART1_Init 2 */
-
   /* USER CODE END USART1_Init 2 */
 
 }
 
-/**
-  * @brief USART2 Initialization Function
-  * @param None
-  * @retval None
-  */
 /* 正式演示使用。main 将 huart2 设为 921600 bit/s、8N1、收发双向；HAL_UART_Init 调用工程的 HAL_UART_MspInit 配置引脚和 NVIC。 */
 static void MX_USART2_UART_Init(void)
 {
 
   /* USER CODE BEGIN USART2_Init 0 */
-
   /* USER CODE END USART2_Init 0 */
 
   /* USER CODE BEGIN USART2_Init 1 */
-
   /* USER CODE END USART2_Init 1 */
   huart2.Instance = USART2;
   huart2.Init.BaudRate =921600;
@@ -329,16 +261,10 @@ static void MX_USART2_UART_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN USART2_Init 2 */
-
   /* USER CODE END USART2_Init 2 */
 
 }
 
-/**
-  * @brief GPIO Initialization Function
-  * @param None
-  * @retval None
-  */
 /* 正式演示使用。main 配置 PA0/PA1 为复用推挽输出，随后 TIM2 的 CH1/CH2 波形从这两个引脚送往舵机。 */
 static void MX_GPIO_Init(void)
 {
@@ -346,20 +272,16 @@ static void MX_GPIO_Init(void)
   /* USER CODE BEGIN MX_GPIO_Init_1 */
   /* USER CODE END MX_GPIO_Init_1 */
 
-  /* GPIO Ports Clock Enable */
   __HAL_RCC_GPIOA_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
 
-  /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET);
 
-  /*Configure GPIO pins : PA0 PA1 */
   GPIO_InitStruct.Pin = GPIO_PIN_0|GPIO_PIN_1;
   GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
-  /*Configure GPIO pin : PB0 */
   GPIO_InitStruct.Pin = GPIO_PIN_0;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
@@ -385,7 +307,7 @@ void HC05_SendCommand(UART_HandleTypeDef *hc05_uart, const char *cmd) {
     HAL_Delay(100);
 }
 
-/* 其他模式使用。蓝牙配置入口，改写 huart2 的波特率并调用 HC05_SendCommand；正式 main 的调用已注释。 */
+/* 其他模式使用。蓝牙配置入口，改写 huart2 的波特率并调用 HC05_SendCommand；正式 main 未调用此入口。 */
 void initHC() {
     huart2.Init.BaudRate = 38400;
     HAL_UART_Init(&huart2);
@@ -399,7 +321,7 @@ void initHC() {
     HAL_UART_Init(&huart2);
     HC05_SendCommand(&huart2, "AT\r\n");
 }
-/* 用途待核实。此入口按 newDataAvailable 消费更新，清标志再进入分发函数。正式 while(1) 直接调用下一个函数。 */
+/* 用途待核实。此入口按 newDataAvailable 消费更新，清标志再进入分发函数。正式主循环直接调用 updateController_noUpdate。 */
 void updateController(void) {
 
 	static DataHandler* handler = &dataHandler;
@@ -408,7 +330,7 @@ void updateController(void) {
         updateController_noUpdate();
     }
 }
-/* 正式演示使用。主循环每转一轮读取 dataHandler.operationMode。开机 IDLE 输出零指令；
+/* 正式演示使用。主循环每次迭代读取 dataHandler.operationMode。开机 IDLE 输出零指令；
  * 上位机 send_pose 发 MANUAL 直接设置两轴角度并回报，target_packet 发 AUTOMATIC 进入内层分发。
  * 同一帧可以被使用多次，因此主循环、图像帧率与 50 Hz PWM 是三种时序。 */
 void updateController_noUpdate(void){
@@ -457,7 +379,7 @@ void updateController_noUpdate(void){
 	            	        	Control_Loop();
 	            	        	break;
 	            	        default:
-	            	        	//Control_Loop();
+
 	            	            break;
 	            	    }
 	                break;
@@ -490,7 +412,6 @@ void updateController_noUpdate(void){
 void safeShutdownProcedure(void){
 
 }
-
 
 /* 正式演示使用。USART2_IRQHandler 经 HAL_UART_IRQHandler 在中断上下文调用此回调；
  * HAL 已将一个字节放进上次登记的槽。识别连续 AA 55 后，每次回调推进 rx_index。
@@ -530,7 +451,6 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
         HAL_UART_Receive_IT(huart, &rx_buffer[rx_index], 1);
     }
 }
-
 
 /* 正式演示使用。Control_Loop 和 MANUAL 分支将 JSON 与换行经 huart2 阻塞发回上位机。回报角度取自软件计算或请求值。 */
 void UART_sendString(char *str) {
@@ -587,18 +507,13 @@ void SendPIDValues(DataHandler* handler) {
 
 }
 
-
 /* USER CODE END 4 */
 
-/**
-  * @brief  This function is executed in case of error occurrence.
-  * @retval None
-  */
 /* 正式演示使用（初始化失败路径）。时钟或外设配置失败时进入，关中断并停在循环中。 */
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
+
   __disable_irq();
   while (1)
   {
@@ -607,19 +522,11 @@ void Error_Handler(void)
 }
 
 #ifdef  USE_FULL_ASSERT
-/**
-  * @brief  Reports the name of the source file and the source line number
-  *         where the assert_param error has occurred.
-  * @param  file: pointer to the source file name
-  * @param  line: assert_param error line source number
-  * @retval None
-  */
+
 /* 用途待核实。仅 USE_FULL_ASSERT 启用时由 HAL 断言调用，参数为源文件和行号；本实现未输出诊断。 */
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */
-  /* User can add his own implementation to report the file name and line number,
-     ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
   /* USER CODE END 6 */
 }
-#endif /* USE_FULL_ASSERT */
+#endif

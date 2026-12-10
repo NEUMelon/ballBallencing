@@ -1,9 +1,4 @@
-/*
- * control.h
- *
- *  Created on: Apr 1, 2025
- *      Author: study
- */
+/* 作者 study，创建于 2025 年 4 月 1 日。 */
 
 #include "data_handler.h"
 #include "stm32f1xx_hal.h"
@@ -57,26 +52,24 @@ typedef struct {
 #define CONTROL_HORIZON 2
 #define SAMPLE_TIME_MS 22
 
-// System dimensions
-#define NX 3  // Number of states
-#define NU 1  // Number of inputs
-#define NY 1  // Number of outputs
+#define NX 3  // 状态量个数
+#define NU 1  // 输入量个数
+#define NY 1  // 输出量个数
 
-// Constraints
+// 控制量与变化率约束
 #define U_MIN -1.0f
 #define U_MAX 1.0f
 #define U_RATE_MIN -0.1f
 #define U_RATE_MAX 0.1f
 
 typedef struct {
-    float x[NX];       // State vector
-    float u_prev;      // Previous control input
-    float y_ref;       // Current reference
+    float x[NX];       // 状态向量
+    float u_prev;      // 上次的控制输入
+    float y_ref;       // 当前参考值
 } MPCState;
 
 void mpc_init(MPCState* mpc);
 float mpc_compute(MPCState* mpc, float y_measured);
-// ----------------------------------------------------------------------
 
 void Control_init(DataHandler*	dataHandler);
 void UpdateTime();

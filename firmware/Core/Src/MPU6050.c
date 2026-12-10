@@ -1,9 +1,4 @@
-/*
- * MPU6050.c
- *
- *  Created on: Aug 16, 2024
- *      Author: biffb
- */
+/* 作者 biffb，创建于 2024 年 8 月 16 日。 */
 
 #include "MPU6050.h"
 #include <math.h>
@@ -22,7 +17,6 @@ static int16_t gz_offset = 0;
 
 MPU6050_HandleTypeDef* mpuHandle;
 
-// Computes the pitch and roll angles based on accelerometer data
 /* 其他模式使用（IMU）。加速度原始刻度经比例换算，通过 atan2 将方向换成 °，扣除零偏、限幅、滤波后回写两个角度。 */
 void ComputeAccelAngles(int16_t ax, int16_t ay, int16_t az, float* pitch, float* roll) {
     float ax_g = (float)ax / ACCEL_SCALE_FACTOR ;
@@ -43,14 +37,13 @@ void ComputeAccelAngles(int16_t ax, int16_t ay, int16_t az, float* pitch, float*
 
 }
 
-// Calculates the pitch and roll angles using the MPU6050 accelerometer data
 /* 其他模式使用（IMU）。校准例程可调用此包装函数，读取三轴加速度，交给 ComputeAccelAngles 填写 pitch/roll。 */
 void MPU6050_CalculatePitchRoll(float* pitch, float* roll){
 	int16_t accelerometer[3]={0,0,0};
 	MPU6050_ReadAccel(mpuHandle, accelerometer);
 	ComputeAccelAngles(accelerometer[0], accelerometer[1], accelerometer[2],pitch, roll);
 }
-//Initialize the sensor
+
 /* 其他模式使用（IMU）。若启用 IMU，上电时保存 I2C 句柄，调用写寄存器接口配置电源和量程并返回状态。 */
 HAL_StatusTypeDef MPU6050_Init(MPU6050_HandleTypeDef *mpu) {
     HAL_StatusTypeDef ret;
@@ -75,12 +68,12 @@ HAL_StatusTypeDef MPU6050_Init(MPU6050_HandleTypeDef *mpu) {
     }
     return HAL_OK;
 }
-// Reads the accelerometer data from the MPU6050 sensor
+
 /* 其他模式使用（IMU）。CalculatePitchRoll 调用，I2C 一次读六字节，拼成三个有符号原始采样值返回。 */
 HAL_StatusTypeDef MPU6050_ReadAccel(MPU6050_HandleTypeDef *mpu, int16_t* accelData) {
     uint8_t rawData[6];
     HAL_StatusTypeDef ret = HAL_I2C_Mem_Read(mpu->hi2c, MPU6050_ADDRESS, MPU6050_ACCEL_XOUT_H, I2C_MEMADD_SIZE_8BIT, rawData, 6, HAL_MAX_DELAY);
-    //HAL_Delay(100);
+
     if (ret == HAL_OK) {
         accelData[0] = ((int16_t)(rawData[0] << 8 | rawData[1]));
         accelData[1] = ((int16_t)(rawData[2] << 8 | rawData[3]));
@@ -88,12 +81,12 @@ HAL_StatusTypeDef MPU6050_ReadAccel(MPU6050_HandleTypeDef *mpu, int16_t* accelDa
     }
     return ret;
 }
-// Reads the gyroscope data from the MPU6050 sensor
+
 /* 其他模式使用（IMU）。校准时读取三轴角速度并按比例换算，返回到 int16_t 数组。 */
 HAL_StatusTypeDef MPU6050_ReadGyro(int16_t* gyroData) {
     uint8_t rawData[6];
     HAL_StatusTypeDef ret = HAL_I2C_Mem_Read(mpuHandle->hi2c, MPU6050_ADDRESS, MPU6050_GYRO_XOUT_H, I2C_MEMADD_SIZE_8BIT, rawData, 6, HAL_MAX_DELAY);
-    //HAL_Delay(100);
+
     if (ret == HAL_OK) {
         gyroData[0] = ((int16_t)(rawData[0] << 8 | rawData[1])) ;
         gyroData[1] = ((int16_t)(rawData[2] << 8 | rawData[3])) ;
@@ -104,17 +97,17 @@ HAL_StatusTypeDef MPU6050_ReadGyro(int16_t* gyroData) {
     gyroData[2] = (float)gyroData[2]/GYRO_SCALE_FACTOR- gz_offset;
     return ret;
 }
-// Writes a value to a register of the MPU6050 sensor
+
 /* 其他模式使用（IMU）。供 MPU6050_Init 配置寄存器，交 HAL_I2C_Mem_Write 发送，返回 HAL 状态。 */
 HAL_StatusTypeDef MPU6050_WriteRegister(MPU6050_HandleTypeDef *mpu, uint8_t reg, uint8_t data) {
     return HAL_I2C_Mem_Write(mpu->hi2c, MPU6050_ADDRESS, reg, I2C_MEMADD_SIZE_8BIT, &data, 1, HAL_MAX_DELAY);
 }
-// Reads value of register of the MPU6050 sensor
+
 /* 用途待核实。公开的单寄存器读取包装，将结果写到调用者缓冲区，正式入口无调用。 */
 HAL_StatusTypeDef MPU6050_ReadRegister(MPU6050_HandleTypeDef *mpu, uint8_t reg, uint8_t* data) {
     return HAL_I2C_Mem_Read(mpu->hi2c, MPU6050_ADDRESS, reg, I2C_MEMADD_SIZE_8BIT, data, 1, HAL_MAX_DELAY);
 }
-// Calibrates the gyroscope offsets of the MPU6050 sensor
+
 /* 其他模式使用（IMU）。旧调试流程分别累积 100 次陀螺和姿态读数，将均值存为跨采样零偏。 */
 void MPU6050_Calibrate() {
     int32_t gx_sum = 0, gy_sum = 0, gz_sum = 0;
@@ -127,7 +120,7 @@ void MPU6050_Calibrate() {
         gy_sum += gyro[1];
         gz_sum += gyro[2];
         HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_0);
-        //HAL_Delay(20);
+
     }
     for (int i = 0; i < 100; i++) {
     		float pitch=0;
@@ -136,7 +129,7 @@ void MPU6050_Calibrate() {
     		 pitch_sum+=pitch+pitch_offset;
     		 roll_sum+=roll+roll_offset;
             HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_0);
-            //HAL_Delay(20);
+
         }
 gx_offset = gx_sum / 100;
 gy_offset = gy_sum / 100;

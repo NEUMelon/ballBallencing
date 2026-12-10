@@ -1,17 +1,11 @@
-/*
- * MPU6050.h
- *
- *  Created on: Aug 16, 2024
- *      Author: biffb
- */
+/* 作者 biffb，创建于 2024 年 8 月 16 日。 */
 
 #ifndef INC_MPU6050_H_
 #define INC_MPU6050_H_
 
+#include "stm32f1xx_hal.h"
 
-#include "stm32f1xx_hal.h" // Adjust according to your STM32 series
-
-#define MPU6050_ADDRESS         (0x68 << 1)  // MPU6050 I2C address
+#define MPU6050_ADDRESS         (0x68 << 1)  // 左移一位后的传感器总线地址
 #define MPU6050_WHO_AM_I        0x75
 #define MPU6050_PWR_MGMT_1      0x6B
 #define MPU6050_ACCEL_XOUT_H    0x3B
@@ -35,4 +29,4 @@ void ComputeAccelAngles(int16_t ax, int16_t ay, int16_t az, float* pitch, float*
 void MPU6050_CalculatePitchRoll(float* pitch, float* roll);
 void MPU6050_resetPitchRollOffset();
 
-#endif /* INC_MPU6050_H_ */
+#endif

@@ -1,10 +1,4 @@
-/*
- * control.c
- *
- *  Created on: Apr 1, 2025
- *      Author: study
- */
-
+/* 作者 study，创建于 2025 年 4 月 1 日。 */
 
 #include "servo.h"
 #include "control.h"
@@ -62,7 +56,6 @@ float B[4][2] = {
     {0.0, 1.0}
 };
 
-
 /* 正式演示使用。main 将全局收包对象的地址传入，保存指针，启用 Cortex-M3 的 DWT 周期计数器，
  * 初始化 X/Y 控制器及备用控制器状态。返回后由 while(1) 分发运行模式。 */
 void Control_init(DataHandler*	dataHandler){
@@ -72,7 +65,7 @@ void Control_init(DataHandler*	dataHandler){
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     DWT->CYCCNT = 0;
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-	//Flash_Read_Control_Parameters();
+
 	Control_PID_Init(&PID_X);
 	Control_PID_Init(&PID_Y);
 	Control_PV_Init();
@@ -201,10 +194,10 @@ bool newsetpoint=false;
 #include <math.h>
 /* 其他模式使用。Control_Loop 的 MODE_PV 实际分派到本自适应 PID：按误差与速度调增益，按固定 dt=0.01 s 积分，滤波后传回每轴指令角（°）。 */
 void Control_PID2(PIDController* pid, float setpoint, float measurement, float* output) {
-    float dt = 0.01f; // to be measured later after FTDI
+    float dt = 0.01f; // 此备用算法按固定的 0.01 秒积分。
     float error = setpoint - measurement;
     float abs_error = fabsf(error);
-    // === adaptive gain ===
+    // 按位置误差和轴向速度分别调整增益。
     float error_normalized = fminf(abs_error / 13.5f, 1.0f);
     float velocity_normalized = fminf(fabsf(pid->current_V) / 40.0f, 1.0f);
 
@@ -228,26 +221,25 @@ void Control_PID2(PIDController* pid, float setpoint, float measurement, float* 
         return;
     }
 
-    // === increase damping ===
+    // 若球的运动方向与目标方向相反，增大速度阻尼。
     if (copysignf(1.0f, pid->current_V) != copysignf(1.0f, error)) {
         float damping_boost = 2.5f + 4.0f * expf(-fabsf(error) /0.03);
         adaptive_kd *= damping_boost;
     }
 
-    // === braking Zone ===
+    // 进入制动距离且速度超过阈值时提高阻尼。
     float brake_zone = 2.0f + 3.0f * (1.0f - expf(-fabsf(pid->current_V)/5.0f));
     if (fabsf(measurement - setpoint) < brake_zone &&
        fabsf(pid->current_V) > (5.0f*handler->trajectroy_speed)) {
         adaptive_kd *= 1.5f + velocity_normalized;
     }
 
-    // === intergral I ===
+    // 满足速度或位置误差条件时才累加积分。
     if((pid->current_V>1.0f) || abs_error>(10.0f*handler->trajectroy_scale)){
     	pid->integral += adaptive_ki * error * dt;
     }
     pid->integral = fmaxf(fminf(pid->integral, 20.0f), -20.0f);
 
-    // === pid output ===
     float prop = adaptive_kp * error;
     float derivative = -adaptive_kd * pid->current_V;
     float output_raw = prop + pid->integral + derivative;
@@ -259,8 +251,7 @@ void Control_PID2(PIDController* pid, float setpoint, float measurement, float* 
  * 速度来自包内的轴向反馈（cm/s），时间来自上位机 dt（s）。误差 e = 参考 − 测量。
  * P、I、D 都换算为角度（°）；最终输出是送往 Servo_*_SetAngle 的舵机指令角，已含上位机编码的水平项。 */
 void Control_PID(PIDController* pid,float setpoint, float measurement, float* output){
-	//UpdateTime();
-	//dt = GetDeltaTime();
+
     /* ball_detected 为 0 时清三项并返回零指令。正式上位机回到已调的水平角另用 MANUAL 帧。 */
 	if(handler->ball_detected ==0){
 		pid->derivative=0;
@@ -295,7 +286,6 @@ void Control_PID(PIDController* pid,float setpoint, float measurement, float* ou
     if (pid->integral < -integral_limit) pid->integral = -integral_limit;
 	pid->derivative=derivative;
 
-
 	pid->prev_error=error;
 
 	float output_raw=prop+pid->integral+derivative;
@@ -304,7 +294,6 @@ void Control_PID(PIDController* pid,float setpoint, float measurement, float* ou
 	pid->prev_output=*output;
 	pid->derivative=ALPHA * pid->prev_derivative + (1 - ALPHA) * pid->derivative;
 }
-
 
 /* 用途待核实。此独立位置/速度控制器用位置差和速度反馈生成并滤波舵机指令角（°）。当前 MODE_PV 分支调用 Control_PID2，未发现此函数的活动调用。 */
 void Control_PV(PV_ControllerStates* ctrl, float setpoint, float measurement, float* output) {
@@ -466,7 +455,7 @@ void Control_update_parameters(){
 		desired_state[3] = 0;
 	}
 	ALPHA = handler->ALPHA;
-	// Flash_Write_Control_Parameters();
+
 }
 
 /* 下列板端轨迹共享相位 angle_rad（rad）和上次更新时间（ms），跨轮保留才能接着上一点向前走。 */
@@ -544,9 +533,7 @@ void Control_Reset(){
     LQR_Init(&ctrl);
 }
 
-
-
-/* 用途待核实。将六个控制参数写入预设 Flash 页，正式参数刷新处的调用已注释。 */
+/* 用途待核实。将六个控制参数写入预设 Flash 页，正式参数刷新路径未调用此函数。 */
 void Flash_Write_Control_Parameters() {
     HAL_FLASH_Unlock();
     FLASH_EraseInitTypeDef EraseInitStruct;
@@ -564,7 +551,7 @@ void Flash_Write_Control_Parameters() {
     HAL_FLASH_Lock();
 }
 
-/* 用途待核实。借助 Read_Float_From_Flash 装入增益和滤波系数；Control_init 里的调用已注释。 */
+/* 用途待核实。借助 Read_Float_From_Flash 装入增益和滤波系数；正式 Control_init 未调用此函数。 */
 void Flash_Read_Control_Parameters() {
     KP = Read_Float_From_Flash(FLASH_CONTROL_ADDRESS,KP);
     KI = Read_Float_From_Flash(FLASH_CONTROL_ADDRESS + 4,KI);
@@ -580,5 +567,3 @@ float Read_Float_From_Flash(uint32_t address, float default_val) {
     uint32_t val = *(uint32_t*)address;
     return (val == 0xFFFFFFFF) ? default_val : *(float*)&val;
 }
-
-

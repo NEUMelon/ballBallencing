@@ -1,9 +1,4 @@
-/*
- * servo.h
- *
- *  Created on: Mar 29, 2025
- *      Author: study
- */
+/* 作者 study，创建于 2025 年 3 月 29 日。 */
 
 #ifndef INC_SERVO_H_
 #define INC_SERVO_H_
@@ -18,9 +13,8 @@
 #define SERVO_MAX_ANGLE 	35.0f
 #define SERVO_MIN_CALIB_ANGLE   	-90.0f
 #define SERVO_MAX_CALIB_ANGLE 		90.0f
-#define SERVO_MIN_PULSE  	500      // 0.5ms
-#define SERVO_MAX_PULSE 	2500      // 2.5ms
-
+#define SERVO_MIN_PULSE  	500
+#define SERVO_MAX_PULSE 	2500
 
 void Servo_Init(void);
 void Servo_X_SetAngle(float angle);
@@ -35,4 +29,4 @@ void Flash_Write_Calibration();
 void Flash_Read_Calibration();
 #endif
 
-#endif /* INC_SERVO_H_ */
+#endif

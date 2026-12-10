@@ -37,7 +37,6 @@ typedef enum {
 	MODE_PATH
 } TrajectoryMode;
 
-
 typedef enum {
     ERROR_NONE = 0,
     ERROR_CHECKSUM,
@@ -70,12 +69,12 @@ typedef struct {
     float currentX;
     float currentY;
 
-    // PID Parameters
+    // 横轴比例、两轴共用积分和横轴微分增益
     float PID_KP;
     float PID_KI;
     float PID_KD;
 
-    // PV Parameters
+    // 正式双轴控制借这两个槽传纵轴比例、微分增益。
     float PV_KP;
     float PV_KV;
     float ALPHA;
@@ -88,7 +87,6 @@ typedef struct {
     ErrorCode lastError;
     bool newDataAvailable;
 } DataHandler;
-
 
 void DataHandler_Init(DataHandler* handler);
 void DataHandler_ProcessUARTData(DataHandler* handler, uint8_t* data, uint16_t size);
@@ -121,4 +119,4 @@ float DataHandler_GetDesiredVelocityY(const DataHandler* handler);
 float DataHandler_GetALPHA(const DataHandler* handler);
 TrajectoryMode DataHandler_GetTrajectoryMode(const DataHandler* handler);
 void UART_sendDataHandler(DataHandler* data);
-#endif // DATA_HANDLER_H
+#endif

@@ -29,8 +29,6 @@ def build(toolchain, firmware, output, target, flash_kib):
     architecture = ["-mcpu=cortex-m3", "-mthumb", "-mfloat-abi=soft"]
     includes = [
         firmware / "Core/Inc",
-        firmware / "Drivers/STM32F1xx_HAL_Driver/Inc",
-        firmware / "Drivers/STM32F1xx_HAL_Driver/Inc/Legacy",
         firmware / "Drivers/CMSIS/Device/ST/STM32F1xx/Include",
         firmware / "Drivers/CMSIS/Include",
     ]
@@ -45,7 +43,7 @@ def build(toolchain, firmware, output, target, flash_kib):
             source = source.with_suffix(".s")
         obj = directory / relative
         obj.parent.mkdir(parents=True, exist_ok=True)
-        run("gcc", *architecture, "-DDEBUG", "-DUSE_HAL_DRIVER", "-DSTM32F103xB",
+        run("gcc", *architecture, "-DDEBUG", "-DSTM32F103xB",
             "-O0", "-g3", "-ffunction-sections", "-fdata-sections", "-Wall",
             *(f"-I{path}" for path in includes), "--specs=nano.specs", "-c", source, "-o", obj)
         objects.append(obj)

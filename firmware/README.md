@@ -1,35 +1,27 @@
-# STM32 固件中文学习版
+# STM32 二维视觉滚球板固件 · 寄存器版提交候选
 
-**今晚从[一帧数据怎样变成两路舵机脉冲](固件中文阅读版.md)开始。** 前面一张表能串起全程。后面按执行顺序摘出当前分支的函数体，可以一边读中文说明，一边跳回对应的源码行。
+[从上电到 PWM 的中文导读](固件中文阅读版.md)按执行顺序链接到实际函数。应用代码集中在五个文件：程序入口 main.c、时钟和串口 board.c、协议 data_handler.c、控制 control.c、舵机 servo.c。寄存器名来自 ST 的 CMSIS 设备头文件，构建使用 ST 的启动汇编、向量表和系统初始化。HAL、FreeRTOS 和旧 CubeMX 工程配置保留作来源参考，均不参与本版的应用构建。
 
-## 源码阅读顺序
+## 与演示版的关系
 
-| 顺序 | 读哪个函数 | 读懂什么 |
-| --- | --- | --- |
-| 1 | [main](Core/Src/main.c#L61) → [MX_USART2_UART_Init](Core/Src/main.c#L150) | 上电初始化，USART2 设为 921600 bit/s、8N1。第一次调用 `HAL_UART_Receive_IT(..., 1)` 登记单字节接收。 |
-| 2 | [USART2_IRQHandler](Core/Src/stm32f1xx_it.c#L134) → [HAL_UART_RxCpltCallback](Core/Src/main.c#L241) | 串口中断交给 HAL 读取字节，回调在多次中断之间记住进度。收齐后检查校验，末尾再次登记接收。 |
-| 3 | [DataHandler_ProcessUARTData](Core/Src/data_handler.c#L44) → [parseDataPacket](Core/Src/data_handler.c#L20) | 线上帧为 2 字节帧头、97 字节载荷、1 字节异或校验。按固定偏移解出本帧控制需要的字段。 |
-| 4 | [updateController_noUpdate](Core/Src/main.c#L206) → [Control_Loop](Core/Src/control.c#L119) → [Control_PID](Core/Src/control.c#L75) | 手动模式直接发舵角，自动模式逐轴使用位置误差与速度反馈，输出两轴舵机指令角。两轴各自保存积分和上次输出。 |
-| 5 | [Servo_Init](Core/Src/servo.c#L11) → [Servo_X_SetAngle](Core/Src/servo.c#L38) / [Servo_Y_SetAngle](Core/Src/servo.c#L51) | 开机设定 TIM2 的周期。运行时把角度限幅、修正零位、换算为比较值。CH1/PA0 和 CH2/PA1 各输出一路 PWM，周期都是 20 ms。 |
+基线为[实机正式版 a70393b](https://github.com/NEUMelon/ballBallencing/tree/a70393b90957292ab41233115aec5ef82738bb2c/firmware)，提交历史包含 SeniorX52 固件和中文学习分支的整理，见[固件许可](LICENSE)。本分支重写外设驱动与收包方式，并整理控制计算，保留现有上位机的 100 字节帧格式、控制增益、水平角接口、舵角限幅和串口回报格式。手绘、八字和走圆继续由上位机给出随时间移动的目标。
 
-老师若问“来了一个字节就算一次 PID 吗”，分三件事答。USART2 中断按字节接收。主循环反复使用最近的数据，一帧可以参与多次运算。TIM2 按自己的时钟输出脉冲。回报中的舵角来自软件，球有没有按预期移动，要看下一帧相机图像。
+本版从 USART2 中断直接读状态与数据寄存器。遇到线路错误时放弃部分帧、重新找帧头。每轮主循环使用一份完整指令。启动时先装载零指令对应的两路比较值，再开启 PWM。上电等待仍约一秒。此分支的寄存器配置和协议行为已在指令仿真中核对，板上启动瞬态、实际串口吞吐、舵机动作与球轨迹仍待实测。
 
-## 为什么这些代码可以删
+## 编译与验证
 
-上位机的 [target_packet](../host/B/seniorx52_demo.py#L559) 按同一个协议发送定点、走圆、八字和手绘的当前目标。四项任务在板端均选“自动、PID、点目标”。手动调平由 [send_pose](../host/shared/ball_control_trial.py#L39) 发送指定角度。
+从仓库根目录运行，参数换成本机 Arm GNU 工具链的 bin 目录。
 
-学习版删去了板端自行生成圆与八字、其他控制算法、旧校准模式与 Flash 存取、蓝牙、姿态传感器和调度器接口。板端仍接收完整的 100 字节帧，未使用的协议字段仍占原位置并参与校验。超出正式演示范围的旧模式可在[原版固件](https://github.com/NEUMelon/ballBallencing/tree/a70393b90957292ab41233115aec5ef82738bb2c/firmware)中查阅。原版基于 SeniorX52，许可见[固件许可](LICENSE)。
-
-## 怎样验证这份学习版
-
-使用 Arm GNU Toolchain 13.3.Rel1 为 STM32F103C8 和 STM32F103RB 编译并链接，两种目标均通过。随后在 Cortex-M3 指令仿真中，将相同的字节依次送入正式版和学习版的 USART2 中断入口，比较两路定时器比较值以及串口回报的每个字节。
-
-输入包含 54 帧有效数据，以及帧头噪声和校验错误帧。还在一帧只收到一半时执行主循环，检查它继续使用上次有效数据。待机、手动回平、舵角限幅、自动双轴控制和球位无效等用例共执行 153 次主循环分发，两版输出逐次相同。这项验证覆盖软件行为，球台的实际运动效果仍以正式版实测为准。
-
-从仓库根目录可重新编译学习版，参数填本机工具链的 bin 目录。
-
-```powershell
+~~~powershell
 python firmware/build.py 'C:\toolchains\arm-gnu\bin'
-```
+~~~
 
-新产物在 `firmware/build/`。仓库里的[实机正式版 HEX](releases/bare-f103c8.hex)属于原版，SHA-256 为 `601c9ed38054577e1dccd76fef44951836a8d958643ac419d191ad6ba27d51fb`。
+C8T6 对应 firmware/build/bare-f103c8/，RB 对应 firmware/build/nucleo-f103rb/。两个目标均已通过 Arm GNU Toolchain 13.3.Rel1 编译和链接。仓库 [releases/bare-f103c8.hex](releases/bare-f103c8.hex) 是现场使用过的正式版文件。
+
+用 [Cortex-M3 回放脚本](tests/replay_control.py) 做软件对照。需要 Python 包 unicorn 2.1 和 pyelftools 0.32，以及分别从正式版和本版构建的 C8 ELF。
+
+~~~powershell
+python firmware/tests/replay_control.py <正式版C8的ELF路径> <本版C8的ELF路径>
+~~~
+
+脚本从两份 ELF 的复位向量开始执行，在仿真外设上检查时钟、GPIO、串口和两路 PWM 的启动配置。输入覆盖待机、手动回平和限幅、自动双轴调节、球位失效、噪声、半帧、坏校验和连续 AA 包头。在 153 次主循环中逐次比较两路 CCR 和串口发送的每个字节，全部相同。另向本版单独注入四类接收错误，均在下一条有效帧恢复。

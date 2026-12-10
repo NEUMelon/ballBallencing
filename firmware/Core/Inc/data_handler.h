@@ -14,7 +14,7 @@ typedef enum { MODE_IDLE = 0, MODE_MANUAL = 1, MODE_AUTOMATIC = 3 } OperationMod
 typedef enum { MODE_PID = 0 } ControlMode;
 typedef enum { MODE_POINT = 0 } TrajectoryMode;
 
-/* 解包后供主循环读取的字段。线上偏移在 parseDataPacket 中固定，和此结构的长度无关。 */
+/* 解包后供主循环读取的字段。线上偏移在 decode_payload 中固定，和此结构的长度无关。 */
 typedef struct {
     float tolerance, desiredX, desiredY;           /* 容差、等效参考位置，单位 cm */
     float current_velocity_X, current_velocity_Y; /* 两轴速度反馈，单位 cm/s */
@@ -27,8 +27,10 @@ typedef struct {
     float PV_KP, PV_KV, ALPHA;                    /* 纵轴比例、纵轴微分、平滑系数 */
     float dt;                                     /* 图像帧间隔，单位 s */
     bool ball_detected;
-} DataHandler;
+} ControlFrame;
 
-void DataHandler_Init(DataHandler *handler);
-void DataHandler_ProcessUARTData(DataHandler *handler, const uint8_t *data, uint16_t size);
+void Protocol_DiscardPartialFrame(void);
+void Protocol_ReceiveByte(uint8_t byte);
+void Protocol_ReadLatest(ControlFrame *frame);
+void Protocol_ResetCommand(void);
 #endif

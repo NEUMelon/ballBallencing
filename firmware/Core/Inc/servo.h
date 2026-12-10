@@ -3,8 +3,6 @@
 #ifndef SERVO_H
 #define SERVO_H
 
-#include "stm32f1xx_hal.h"
-#include "stm32f1xx_hal_tim.h"
 /* 正式演示使用。SetAngle 入口的限幅单位为 °。脉宽单位为 µs（每计数 1 µs）。 */
 #define SERVO_MIN_ANGLE   	-35.0f
 #define SERVO_MAX_ANGLE 	35.0f

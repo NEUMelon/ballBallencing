@@ -2,9 +2,7 @@
 
 #ifndef CONTROL_H
 #define CONTROL_H
-#include "data_handler.h"
 
-void Control_init(DataHandler *dataHandler);
-void Control_Reset(void);
-void Control_Loop(void);
+void Control_Init(void);
+void Control_Step(void);
 #endif

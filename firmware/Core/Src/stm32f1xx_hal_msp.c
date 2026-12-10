@@ -67,27 +67,6 @@ void HAL_MspInit(void)
 /* USER CODE BEGIN I2C2_MspDeInit 1 */
 /* USER CODE END I2C2_MspDeInit 1 */
 
-/* 正式演示使用（启动配置）。HAL_TIM_Base_Init 为 TIM1 调用此处开时钟；TIM2 的时钟在 Servo_Init 中单独开启。 */
-void HAL_TIM_Base_MspInit(TIM_HandleTypeDef* htim_base)
-{
-  if(htim_base->Instance==TIM1)
-  {
-    /* USER CODE BEGIN TIM1_MspInit 0 */
-    /* USER CODE END TIM1_MspInit 0 */
-
-    __HAL_RCC_TIM1_CLK_ENABLE();
-    /* USER CODE BEGIN TIM1_MspInit 1 */
-    /* USER CODE END TIM1_MspInit 1 */
-
-  }
-
-}
-
-/* USER CODE BEGIN TIM1_MspDeInit 0 */
-/* USER CODE END TIM1_MspDeInit 0 */
-/* USER CODE BEGIN TIM1_MspDeInit 1 */
-/* USER CODE END TIM1_MspDeInit 1 */
-
 /* 正式演示使用。main 的 HAL_UART_Init 在初始化 huart2 时回调到此：给 USART2 供时钟、设 PA2/TX 和 PA3/RX、使能 USART2_IRQn。
  * NVIC 放行中断后，还需 main 用 HAL_UART_Receive_IT 登记接收缓冲区并让外设产生 RXNE 中断。 */
 void HAL_UART_MspInit(UART_HandleTypeDef* huart)

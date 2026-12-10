@@ -29,8 +29,6 @@
 /* USER CODE END PM */
 
 
-TIM_HandleTypeDef htim1;
-
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
@@ -38,7 +36,6 @@ UART_HandleTypeDef huart2;
 
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
-static void MX_TIM1_Init(void);
 static void MX_USART2_UART_Init(void);
 /* USER CODE BEGIN PFP */
 /* USER CODE END PFP */
@@ -59,7 +56,7 @@ DataHandler dataHandler;
 /* USER CODE END 0 */
 
 /* 正式演示使用。Reset_Handler 完成 C 运行时初始化后进入 main。
- * 先配置时钟、GPIO、TIM1、USART2，挂接首字节接收，再启动舵机 TIM2、等待 1 s。
+ * 先配置时钟、GPIO、USART2，挂接首字节接收，再启动舵机 TIM2、等待 1 s。
  * 最后初始化共享 dataHandler 与控制器；进入 while(1) 后每轮按当前模式分发。 */
 int main(void)
 {
@@ -79,7 +76,6 @@ int main(void)
   /* USER CODE END SysInit */
 
   MX_GPIO_Init();
-  MX_TIM1_Init();
   MX_USART2_UART_Init();
 
   /* USER CODE BEGIN 2 */
@@ -142,46 +138,6 @@ void SystemClock_Config(void)
 /* USER CODE END I2C2_Init 1 */
 /* USER CODE BEGIN I2C2_Init 2 */
 /* USER CODE END I2C2_Init 2 */
-
-/* 正式演示使用（启动配置）。main 初始化 TIM1 基本计数器；舵机的周期和比较值另在 servo.c 的 TIM2 中设置。 */
-static void MX_TIM1_Init(void)
-{
-
-  /* USER CODE BEGIN TIM1_Init 0 */
-  /* USER CODE END TIM1_Init 0 */
-
-  TIM_SlaveConfigTypeDef sSlaveConfig = {0};
-  TIM_MasterConfigTypeDef sMasterConfig = {0};
-
-  /* USER CODE BEGIN TIM1_Init 1 */
-  /* USER CODE END TIM1_Init 1 */
-  htim1.Instance = TIM1;
-  htim1.Init.Prescaler = 0;
-  htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim1.Init.Period = 65535;
-  htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
-  htim1.Init.RepetitionCounter = 0;
-  htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
-  if (HAL_TIM_Base_Init(&htim1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  sSlaveConfig.SlaveMode = TIM_SLAVEMODE_DISABLE;
-  sSlaveConfig.InputTrigger = TIM_TS_ITR0;
-  if (HAL_TIM_SlaveConfigSynchro(&htim1, &sSlaveConfig) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
-  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
-  if (HAL_TIMEx_MasterConfigSynchronization(&htim1, &sMasterConfig) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN TIM1_Init 2 */
-  /* USER CODE END TIM1_Init 2 */
-
-}
 
 /* USER CODE BEGIN USART1_Init 0 */
 /* USER CODE END USART1_Init 0 */

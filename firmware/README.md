@@ -6,10 +6,10 @@
 
 | 顺序 | 读哪个函数 | 读懂什么 |
 | --- | --- | --- |
-| 1 | [main](Core/Src/main.c#L64) → [MX_USART2_UART_Init](Core/Src/main.c#L194) | 上电初始化，USART2 设为 921600 bit/s、8N1。第一次调用 `HAL_UART_Receive_IT(..., 1)` 登记单字节接收。 |
-| 2 | [USART2_IRQHandler](Core/Src/stm32f1xx_it.c#L134) → [HAL_UART_RxCpltCallback](Core/Src/main.c#L285) | 串口中断交给 HAL 读取字节，回调在多次中断之间记住进度。收齐后检查校验，末尾再次登记接收。 |
+| 1 | [main](Core/Src/main.c#L61) → [MX_USART2_UART_Init](Core/Src/main.c#L150) | 上电初始化，USART2 设为 921600 bit/s、8N1。第一次调用 `HAL_UART_Receive_IT(..., 1)` 登记单字节接收。 |
+| 2 | [USART2_IRQHandler](Core/Src/stm32f1xx_it.c#L134) → [HAL_UART_RxCpltCallback](Core/Src/main.c#L241) | 串口中断交给 HAL 读取字节，回调在多次中断之间记住进度。收齐后检查校验，末尾再次登记接收。 |
 | 3 | [DataHandler_ProcessUARTData](Core/Src/data_handler.c#L44) → [parseDataPacket](Core/Src/data_handler.c#L20) | 线上帧为 2 字节帧头、97 字节载荷、1 字节异或校验。按固定偏移解出本帧控制需要的字段。 |
-| 4 | [updateController_noUpdate](Core/Src/main.c#L250) → [Control_Loop](Core/Src/control.c#L119) → [Control_PID](Core/Src/control.c#L75) | 手动模式直接发舵角，自动模式逐轴使用位置误差与速度反馈，输出两轴舵机指令角。两轴各自保存积分和上次输出。 |
+| 4 | [updateController_noUpdate](Core/Src/main.c#L206) → [Control_Loop](Core/Src/control.c#L119) → [Control_PID](Core/Src/control.c#L75) | 手动模式直接发舵角，自动模式逐轴使用位置误差与速度反馈，输出两轴舵机指令角。两轴各自保存积分和上次输出。 |
 | 5 | [Servo_Init](Core/Src/servo.c#L11) → [Servo_X_SetAngle](Core/Src/servo.c#L38) / [Servo_Y_SetAngle](Core/Src/servo.c#L51) | 开机设定 TIM2 的周期。运行时把角度限幅、修正零位、换算为比较值。CH1/PA0 和 CH2/PA1 各输出一路 PWM，周期都是 20 ms。 |
 
 老师若问“来了一个字节就算一次 PID 吗”，分三件事答。USART2 中断按字节接收。主循环反复使用最近的数据，一帧可以参与多次运算。TIM2 按自己的时钟输出脉冲。回报中的舵角来自软件，球有没有按预期移动，要看下一帧相机图像。

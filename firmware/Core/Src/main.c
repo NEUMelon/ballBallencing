@@ -155,17 +155,17 @@ static void MX_USART2_UART_Init(void)
 
   /* USER CODE BEGIN USART2_Init 1 */
   /* USER CODE END USART2_Init 1 */
-  huart2.Instance = USART2;
-  huart2.Init.BaudRate = 921600;
-  huart2.Init.WordLength = UART_WORDLENGTH_8B;
-  huart2.Init.StopBits = UART_STOPBITS_1;
-  huart2.Init.Parity = UART_PARITY_NONE;
-  huart2.Init.Mode = UART_MODE_TX_RX;
-  huart2.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-  huart2.Init.OverSampling = UART_OVERSAMPLING_16;
-  if (HAL_UART_Init(&huart2) != HAL_OK)
+  huart2.Instance = USART2;  /* 选用第 2 路串口，下面的配置作用于 USART2。 */
+  huart2.Init.BaudRate = 921600;  /* 波特率为 921600，电脑串口使用相同速率。 */
+  huart2.Init.WordLength = UART_WORDLENGTH_8B;  /* 字长选 8 位，配合无校验设置，每次传 1 字节数据。 */
+  huart2.Init.StopBits = UART_STOPBITS_1;  /* 每个字节后跟 1 个停止位。 */
+  huart2.Init.Parity = UART_PARITY_NONE;  /* 每个字节不附加奇偶校验位，整包的异或校验由接收回调完成。 */
+  huart2.Init.Mode = UART_MODE_TX_RX;  /* 同时开启收发，接收电脑的控制帧，发回两轴舵角。 */
+  huart2.Init.HwFlowCtl = UART_HWCONTROL_NONE;  /* 关闭硬件流控，收发双方不使用 RTS、CTS 握手线。 */
+  huart2.Init.OverSampling = UART_OVERSAMPLING_16;  /* 接收硬件以波特率的 16 倍采样，判别每个数据位。 */
+  if (HAL_UART_Init(&huart2) != HAL_OK)  /* 将上述配置应用到硬件，检查初始化是否成功。 */
   {
-    Error_Handler();
+    Error_Handler();  /* 初始化失败时关闭中断，停在错误处理函数中。 */
   }
   /* USER CODE BEGIN USART2_Init 2 */
   /* USER CODE END USART2_Init 2 */

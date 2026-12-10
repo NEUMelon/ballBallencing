@@ -291,13 +291,3 @@ void Error_Handler(void)
   }
   /* USER CODE END Error_Handler_Debug */
 }
-
-#ifdef  USE_FULL_ASSERT
-
-/* 用途待核实。仅 USE_FULL_ASSERT 启用时由 HAL 断言调用，参数为源文件和行号；本实现未输出诊断。 */
-void assert_failed(uint8_t *file, uint32_t line)
-{
-  /* USER CODE BEGIN 6 */
-  /* USER CODE END 6 */
-}
-#endif

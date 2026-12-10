@@ -175,25 +175,25 @@ static void MX_USART2_UART_Init(void)
 /* 正式演示使用。main 配置 PA0/PA1 为复用推挽输出，随后 TIM2 的 CH1/CH2 波形从这两个引脚送往舵机。 */
 static void MX_GPIO_Init(void)
 {
-  GPIO_InitTypeDef GPIO_InitStruct = {0};
+  GPIO_InitTypeDef GPIO_InitStruct = {0};  /* 将引脚配置结构体清零，下面依次用它配置 A 组和 B 组。 */
   /* USER CODE BEGIN MX_GPIO_Init_1 */
   /* USER CODE END MX_GPIO_Init_1 */
 
-  __HAL_RCC_GPIOA_CLK_ENABLE();
-  __HAL_RCC_GPIOB_CLK_ENABLE();
+  __HAL_RCC_GPIOA_CLK_ENABLE();  /* 打开 GPIOA 时钟，才能配置 PA0 和 PA1。 */
+  __HAL_RCC_GPIOB_CLK_ENABLE();  /* 打开 GPIOB 时钟，才能配置 PB0。 */
 
-  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET);  /* 先将 PB0 的输出锁存值置低，稍后切为输出时就从低电平开始。 */
 
-  GPIO_InitStruct.Pin = GPIO_PIN_0|GPIO_PIN_1;
-  GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+  GPIO_InitStruct.Pin = GPIO_PIN_0|GPIO_PIN_1;  /* 按位或同时选中第 0、1 脚，下面应用到 A 组。 */
+  GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;  /* 复用推挽输出，让 TIM2 的两个通道驱动引脚输出高、低电平。 */
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;  /* 选择低速输出档，PWM 的 20 ms 周期由 TIM2 设定。 */
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);  /* 配置 PA0 和 PA1，分别输出 X 舵机的 TIM2_CH1 和 Y 舵机的 TIM2_CH2。 */
 
-  GPIO_InitStruct.Pin = GPIO_PIN_0;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+  GPIO_InitStruct.Pin = GPIO_PIN_0;  /* 复用同一个配置结构体，这次只选第 0 脚，下面应用到 B 组。 */
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;  /* 普通推挽输出，PB0 的电平由软件写入。 */
+  GPIO_InitStruct.Pull = GPIO_NOPULL;  /* 不启用内部上拉或下拉。 */
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;  /* PB0 也选用低速输出档。 */
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);  /* 应用到 PB0，使它按先前预置的低电平输出。 */
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
   /* USER CODE END MX_GPIO_Init_2 */

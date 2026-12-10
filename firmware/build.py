@@ -1,4 +1,4 @@
-"""Build both SeniorX52 hardware targets without editing the upstream tree."""
+"""用 Arm GNU 工具链分别构建 64 KiB 和 128 KiB 两种目标。"""
 
 import argparse
 from pathlib import Path
@@ -27,16 +27,12 @@ def build(toolchain, firmware, output, target, flash_kib):
         subprocess.run([str(toolchain / f"arm-none-eabi-{tool}{executable_suffix}"), *map(str, arguments)], check=True)
 
     architecture = ["-mcpu=cortex-m3", "-mthumb", "-mfloat-abi=soft"]
-    rtos = firmware / "Middlewares/Third_Party/FreeRTOS/Source"
     includes = [
         firmware / "Core/Inc",
         firmware / "Drivers/STM32F1xx_HAL_Driver/Inc",
         firmware / "Drivers/STM32F1xx_HAL_Driver/Inc/Legacy",
         firmware / "Drivers/CMSIS/Device/ST/STM32F1xx/Include",
         firmware / "Drivers/CMSIS/Include",
-        rtos / "include",
-        rtos / "CMSIS_RTOS",
-        rtos / "portable/GCC/ARM_CM3",
     ]
     objects = []
     for entry in (firmware / "objects.list").read_text().splitlines():
@@ -45,7 +41,7 @@ def build(toolchain, firmware, output, target, flash_kib):
         relative = Path(entry.strip().strip('"'))
         source = (firmware / relative).with_suffix(".c")
         if not source.is_file():
-            # Both medium-density variants use the same vector table.
+            # 两个型号共用这里的启动汇编和中断向量表。
             source = source.with_suffix(".s")
         obj = directory / relative
         obj.parent.mkdir(parents=True, exist_ok=True)

@@ -13,8 +13,6 @@
 
 #include "main.h"
 #include "stm32f1xx_it.h"
-#include "FreeRTOS.h"
-#include "task.h"
 
 /* USER CODE BEGIN Includes */
 /* USER CODE END Includes */
@@ -111,20 +109,12 @@ void DebugMon_Handler(void)
 }
 
 /* 正式演示使用。系统节拍中断调用 HAL_IncTick 累加毫秒计数，供 HAL_Delay/GetTick 使用。
- * 本配置仅在调度器已启动时转给 FreeRTOS 节拍；正式 main 直接执行 while(1)。 */
+ * 主循环直接运行，系统节拍仅维护 HAL 毫秒计数。 */
 void SysTick_Handler(void)
 {
   /* USER CODE BEGIN SysTick_IRQn 0 */
   /* USER CODE END SysTick_IRQn 0 */
   HAL_IncTick();
-#if (INCLUDE_xTaskGetSchedulerState == 1 )
-  if (xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED)
-  {
-#endif
-  xPortSysTickHandler();
-#if (INCLUDE_xTaskGetSchedulerState == 1 )
-  }
-#endif
   /* USER CODE BEGIN SysTick_IRQn 1 */
   /* USER CODE END SysTick_IRQn 1 */
 }

@@ -52,8 +52,8 @@ class WebConsole:
         self.state = b'{}'
         self.server = None
 
-    def start(self, app, ui, scope, *, open_browser=True):
-        self.app, self.ui, self.scope = app, ui, scope
+    def start(self, app, controller_module, scope, *, open_browser=True):
+        self.app, self.controller_module, self.scope = app, controller_module, scope
         self.pages = {route: ((ASSETS / name).read_bytes(), mime) for route, (name, mime) in FILES.items()}
         page, mime = self.pages['/']
         self.pages['/'] = (page.replace(b'__SESSION_TOKEN__', self.token.encode('ascii')), mime)
@@ -251,7 +251,7 @@ class WebConsole:
             if not a.active and not a.point_armed:
                 panel.calibrate()
         elif kind=='level':
-            x=number(request.get('x'),-24,24)
+            x=number(request.get('x'),-32,32)
             y=number(request.get('y'),-24,24)
             if not a.active and not a.point_armed:
                 a.x.set(str(x))
@@ -271,26 +271,26 @@ class WebConsole:
             a.close()
 
     def publish(self):
-        a, ui, panel = self.app, self.ui, self.app.defense_panel
+        a, controller_module, panel = self.app, self.controller_module, self.app.defense_panel
         now=monotonic()
         seen=a.ball is not None and now-a.last_seen<.2
         tracking=seen and now-a.last_velocity_at<.2
         run=a.active and getattr(a,'filming',False)
         stage=self.scope['STAGE']
-        ball=(a.ball-ui.CENTER).tolist() if seen else None
-        goal=(a.goal-ui.CENTER).tolist()
-        delta=ui.np.linalg.norm(a.ball-a.goal) if seen else None
+        ball=(a.ball-controller_module.CENTER).tolist() if seen else None
+        goal=(a.goal-controller_module.CENTER).tolist()
+        delta=controller_module.np.linalg.norm(a.ball-a.goal) if seen else None
         linked=a.link is not None and now-a.last_reply_at<.5
         rows=a.rows[-380:]
         if rows:
             rows=[row for row in rows if rows[-1][0]-row[0]<=8.]
-        stable=bool(seen and tracking and ui.np.linalg.norm(a.ball-ui.CENTER)<20
-                    and ui.np.linalg.norm(a.velocity)<9)
+        stable=bool(seen and tracking and controller_module.np.linalg.norm(a.ball-controller_module.CENTER)<20
+                    and controller_module.np.linalg.norm(a.velocity)<9)
         data=dict(
             camera=a.last_frame>0 and now-a.last_frame<.4, serial=linked,
             port=getattr(a.link,'port',None), active=a.active, armed=a.point_armed, run=run,
             stage=stage, selected=panel.selected, ball=ball, target=goal,
-            speed=float(ui.np.linalg.norm(a.velocity)) if tracking else None,
+            speed=float(controller_module.np.linalg.norm(a.velocity)) if tracking else None,
             error=float(delta) if delta is not None else None,
             pose=list(a.angles) if linked and a.angles is not None else None,
             level=list(a.level), kp=a.kp.get(), kd=a.kd.get(), status=a.status.get(),

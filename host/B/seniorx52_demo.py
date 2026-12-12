@@ -1,4 +1,9 @@
-"""SeniorX52-style ball-plate demo using the existing STM32 PID firmware."""
+"""滚球板上位机。负责识别球、生成控制报文和管理演示状态。
+
+每帧的调用顺序是 Camera.capture() 取图 → Demo.tick() 检查新帧 →
+Demo.process() 找球、测速和更新目标 → target_packet() 打包 → Demo.send() 发串口。
+沿用 SeniorX52 的 STM32 PID 固件，由单片机计算舵角并输出 PWM。
+"""
 
 import csv
 from collections import deque
@@ -21,45 +26,55 @@ from serial.tools.list_ports import comports
 from ball_control_trial import RESPONSE, read_pose, send_pose
 
 
+# 版本标记，以及台面拉正后的图像尺寸和板心坐标。
+DEMO_VARIANT = "B-precise"
 BOARD = 300
 CENTER = np.full(2, BOARD / 2, dtype=float)
+
+# 启动时 run.py 会读取保存的标定，覆盖这里的默认水平角和相机四角。
 DEFAULT_LEVEL = (-14.5, -11.0)
-# Temporary starting corners from the current full-camera preview, in frame fractions.
+# 相机里的四角用画面宽、高的比例表示，顺序与拉正后的四角一一对应。
 PREVIEW_CORNERS = np.float32(((.201, .100), (.686, .057), (.708, .909), (.227, .940)))
 CORNER_NAMES = ('左上', '右上', '右下', '左下')
 BOARD_CORNERS = np.float32(((0, 0), (299, 0), (299, 299), (0, 299)))
-# Project camera positions into the servo directions measured on the rig.
+
+# RESPONSE 描述两只舵机每偏转一度时球在板面 X、Y 方向的加速度。
+# 求逆得到从板面到舵机的映射，再把每一行归一成单位长度，用于投影误差和球速。
 AXES = np.linalg.inv(RESPONSE)
 AXES /= np.linalg.norm(AXES, axis=1, keepdims=True)
-# In five small-ball trials the X servo also accelerated the ball leftward.
-# Use the median fitted cross-axis response for point control (mm/s² per degree).
+# 五次小球实测中，X 舵机还会给球一个向左的加速度。
+# 定点版取实测拟合值的中位数，更新对应系数，单位为 mm/s² 每度。
 point_response = RESPONSE.copy()
 point_response[0, 0] = -14.2
 POINT_AXES = np.linalg.inv(point_response)
 POINT_AXES /= np.linalg.norm(POINT_AXES, axis=1, keepdims=True)
+
+# 上位机用这两个增益反算固件所需的参考位置，并把它们随报文下发。
 FIRMWARE_KP = np.array((.60, .75755102))
-POINT_ANGLE_LIMIT = 6.0  # Degrees relative to the measured level.
-POINT_LOAD_LIMIT = np.array([3.0, 3.0])  # Servo X, Y. Override only for the B-X4 trial.
-LOCAL_LOAD = False
-QUIET_TRIM = False
-SOFT_TRIM = False
-CENTER_BIAS = False
-LOWER_GUARD = False
-RETURN_LEAD = False
+POINT_ANGLE_LIMIT = 6.0  # 控制输出相对水平角的限幅，单位为度。
+POINT_LOAD_LIMIT = np.array([3.0, 3.0])  # X、Y 轴的负载补偿上限，单位为度。
+
+# 补偿与保护开关。某个开关是否参与计算，还取决于函数实际走到的分支。
+SOFT_TRIM = True
+CENTER_BIAS = True
+LOWER_GUARD = True
+RETURN_LEAD = True
 RETURN_LEAD_GAIN = .045
-RETURN_SEED = False
-RETURN_XY = False
-RETURN_REST = False
-RIM_GUARD = False
-EARLY_BOTTOM = False
-BOTTOM_RECOVERY = False
+RETURN_SEED = True
+RETURN_XY = True
+RETURN_REST = True
+RIM_GUARD = True
+EARLY_BOTTOM = True
+BOTTOM_RECOVERY = True
 BOTTOM_PULL_MAX = 5.5
 BOTTOM_RIM_START = 65.0
 BOTTOM_BRAKE_MARGIN = 45.0
-RIGHT_BALANCE = False
-HOME_RETURN = False
-CORNER_HOLD = False
-PRECISE_POINT = False
+RIGHT_BALANCE = True
+HOME_RETURN = True
+CORNER_HOLD = True
+PRECISE_POINT = True
+
+# 定点纠偏和静止保持的初始参数。加载路线时会更新其中的 P、D、I 和测速跨度。
 POINT_P_SCALE = 2.75
 POINT_D_SCALE = 1.16
 POINT_I_RATE = .034
@@ -68,20 +83,20 @@ FIT_SPAN = .085
 FINE_GAIN = 0.
 QUIET = 0.
 ADAPT = 0.
-# Fit to the two clockwise runs e8eff3c5 and cbdc9fd7 (servo degrees).
+
+# 跟踪移动目标时的偏置和前馈参数。偏置初值拟合自顺时针实测 e8eff3c5 和 cbdc9fd7。
 DRAW_LEVEL_OFFSET = np.array([-1.52, .38])
-DRAW_R = 30.
 DRAW_CFG = {}
 DRAW_PERIOD = 24.
 FEED = 1.
 ACCEL = 0.
 DRAW_TILT_MAP = np.array([[.46, -.36], [.31, .33]])
-# Relative to level, estimated from returned angles in run 03f2c260.
-CORNER_TILTS = {(-1, 1): (-3.45, .20), (-1, -1): (1.50, -1.80),
-                (1, -1): (.45, .70)}
-HOME_TILT = np.array([-.50, .30])
-RIGHT_EQUILIBRIUM = {1: (-1.85, 1.40), -1: (.25, 1.25)}
-# Local starting values in servo degrees, for this rig and the old white ball.
+# 特定目标附近的保持偏置，相对水平角，由实测 03f2c260 的舵角回报估计。
+CORNER_TILTS = {(-1, 1): (-2.70, -.45), (-1, -1): (1., -1.30),
+                (1, -1): (.45, 1.20)}
+HOME_TILT = np.array([-.90, 0.])
+RIGHT_EQUILIBRIUM = {1: (-2.30, 1.), -1: (.25, 1.25)}
+# 针对这套台架和旧白球调出的各象限起始偏置，单位为度。
 QUADRANT_SEEDS = {(-1, 1): (-1.0, -.05), (-1, -1): (0., -.75),
                   (1, -1): (.2, 1.1)}
 RETURN_X_GAIN = .035
@@ -89,61 +104,53 @@ RETURN_START = np.array([-1.65, .60])
 LOWER_GUARD_MAX = 3.5
 CENTER_BIAS_RANGE_MM = 50.0
 CENTER_BIAS_LIMIT_FRACTION = 0.5
-APPROACH_BLEND = False
-LATERAL_DRIVE = False
-EARLY_Y_S = 0.0
-RIGHT_BRAKE = False
-BRAKE_THROUGH = False
-RIGHT_SEED = np.zeros(2)
-RIGHT_ONCE = False
-RIGHT_GATED = False
-RIGHT_FADE_S = 5.
-RIGHT_TARGET = CENTER + [69.93606567382812, 63.03108215332031]
-# Use the common scale for both servo commands to cancel horizontal
-# acceleration in the measured response model before clipping.
+# 分别解出沿板面纵向、横向施力所需的两轴舵角比例。
+# 两只舵机用同一个系数缩放，限幅时也能保留这组比例。
 VERTICAL_PAIR = np.linalg.solve(point_response, [0., 1.])
 VERTICAL_PAIR /= np.max(np.abs(VERTICAL_PAIR))
 HORIZONTAL_PAIR = np.linalg.solve(point_response, [1., 0.])
 HORIZONTAL_PAIR /= np.max(np.abs(HORIZONTAL_PAIR))
-LOCAL_TARGET = CENTER + [-70.0, 63.0]
-LOCAL_SEED = np.array([-2.4, -0.5])  # Trial estimate from mean returned commands, not measured tilt.
 
 
-def local_weight(target):
-    if not LOCAL_LOAD:
-        return 0.0
-    return float(np.clip((35 - np.linalg.norm(target - LOCAL_TARGET)) / 25, 0, 1))
 
 
+# 定点用到的补偿限幅、制动预测和停稳门槛。
 POINT_NEAR_TRIM_LIMIT = 3.6
 POINT_FAR_TRIM_LIMIT = 5.2
-POINT_TRIM_DEADBAND = .8  # mm projected onto each servo axis.
+POINT_TRIM_DEADBAND = .8  # 投影到舵机各轴后，小于此值的位置误差不累加补偿，单位为 mm。
 POINT_MAX_KD = .55
-POINT_MAX_ROLL_SPEED = 45.0  # mm/s
-POINT_BRAKING_ACCEL = 90.0  # mm/s², conservative estimate from the rig
-POINT_RESPONSE_TIME = .24  # seconds, including camera and plate response
-BALL_CONTROL_RADIUS = 118  # mm
-POINT_BOARD_MARGIN = 12  # mm from any calibrated edge of the plate
-POINT_BRAKE_MARGIN = 30  # mm from the predicted position to an approaching edge
-POINT_HOLD_RADIUS = 5  # mm from the selected point
-POINT_HOLD_SPEED = 15  # mm/s
-MIN_WHITE_BALL_AREA = 240  # pixels squared after warping the board to 300 × 300
-POINT, CIRCLE, EIGHT, PATH, LASER = ('定点', '圆', '八字', '手绘', '激光')
+POINT_MAX_ROLL_SPEED = 45.0  # 定点参考球速上限，单位为 mm/s。
+POINT_BRAKING_ACCEL = 90.0  # 台架制动减速度的保守估计，单位为 mm/s²。
+POINT_RESPONSE_TIME = .24  # 摄像头和台面动作的合计响应时间，单位为秒。
+BALL_CONTROL_RADIUS = 118  # 普通轨迹模式允许的板心半径，单位为 mm。
+POINT_BOARD_MARGIN = 12  # 定点允许范围与任一板边的最小距离，单位为 mm。
+POINT_BRAKE_MARGIN = 30  # 预测球位与它正靠近的板边之间的制动门槛，单位为 mm。
+POINT_HOLD_RADIUS = 5  # 进入定点保持时距目标的最大距离，单位为 mm。
+POINT_HOLD_SPEED = 15  # 允许进入定点保持的球速上限，单位为 mm/s。
+MIN_WHITE_BALL_AREA = 240  # 台面拉正为 300 × 300 后，白球候选轮廓的最小像素面积。
+
+# 基础模式名称、导出列名和桌面界面配色。
+POINT, PATH = '定点', '手绘'
 CSV_FIELDS = ('time_s', 'mode', 'ball_x_mm', 'ball_y_mm', 'target_x_mm', 'target_y_mm',
               'servo_x_deg', 'servo_y_deg', 'detected', 'kp', 'kd', 'trim_x_deg', 'trim_y_deg',
-              'point_holding', 'edge_braking', 'point_reacquiring', 'load_bias_x_deg', 'load_bias_y_deg')
+              'point_holding', 'edge_braking', 'point_reacquiring', 'load_bias_x_deg', 'load_bias_y_deg',
+              'lower_guard_deg', 'rim_x_deg', 'rim_y_deg',
+              'velocity_x_mm_s', 'velocity_y_mm_s', 'velocity_age_s')
 BG, DARK, LIGHT = '#f0f3f4', '#10242c', '#ffffff'
 
 
+# 按传入的透视矩阵变换点坐标。传正向矩阵用于标定，传逆矩阵用于画预览。
 def camera_to_board(points, matrix):
     return cv2.perspectiveTransform(np.float32(points).reshape(-1, 1, 2), matrix).reshape(-1, 2)
 
 
+# 把距目标的远近换算成 0～1 的权重，用来选择定点微调的上限。
 def point_approach_fraction(ball, target):
     distance = np.linalg.norm(target - ball)
     return float(np.clip((distance - 3) / 25, 0, 1))
 
 
+# 同时看当前距离、球速和 0.15 秒后的预计位置，判断能否进入或维持低速保持。
 def point_can_hold(ball, goal, velocity, holding):
     offset = ball - goal
     radius = POINT_HOLD_RADIUS + (1 if holding else 0)
@@ -152,31 +159,34 @@ def point_can_hold(ball, goal, velocity, holding):
             and np.linalg.norm(offset + .15 * velocity) <= radius)
 
 
+# 检查一个点是否落在留出板边余量后的有效范围内。
 def point_inside_board(position):
     return np.all(position >= POINT_BOARD_MARGIN) and np.all(position <= BOARD - 1 - POINT_BOARD_MARGIN)
 
 
+# 用当前球速预测近未来的位置，判断是否要暂停追目标、优先制动。
 def point_needs_edge_braking(ball, velocity, target=None):
     predicted = ball + .25 * velocity
     recover = (BOTTOM_RECOVERY and target is not None and
                ball[1] - target[1] > 25 and velocity[1] <= 5)
     if EARLY_BOTTOM and not recover and velocity[1] > -25:
-        # Keep braking through small velocity reversals near the lower edge.
+        # 靠近下边时，小幅反向滚动仍可能冲边，因此继续制动。
         if BOARD - 1 - max(ball[1], predicted[1]) < BOTTOM_BRAKE_MARGIN:
             return True
     toward_low_edge = (velocity < 0) & (predicted < POINT_BRAKE_MARGIN)
     toward_high_edge = (velocity > 0) & (predicted > BOARD - 1 - POINT_BRAKE_MARGIN)
     if recover:
-        # Let the inward target drive resume while rim_adjustment stays active.
+        # 球开始向内回滚时允许恢复追目标，rim_adjustment() 仍可提供边缘保护。
         toward_high_edge[1] = False
     return np.any(toward_low_edge | toward_high_edge)
 
 
+# 从带时间戳的球心记录拟合 X、Y 球速，样本跨度不足时返回 None。
 def estimate_point_velocity(measurements, *, allow_sparse=False):
-    """Fit a short position trend instead of taking a difference between two frames."""
+    """把近期位置拟合成随时间变化的直线，用直线的斜率作为速度。"""
     end = measurements[-1][0]
     if PRECISE_POINT:
-        # Shorten the delay in derivative feedback at the rig's 12–20 fps.
+        # 台架实测约 12～20 帧每秒，优先用短窗口，减少速度反馈滞后。
         fit = []
         for stamp, position in reversed(measurements):
             if end-stamp > .22:
@@ -190,8 +200,8 @@ def estimate_point_velocity(measurements, *, allow_sparse=False):
     recent = [(stamp - end, position) for stamp, position in measurements if end - stamp <= .18]
     adaptive = BOTTOM_RECOVERY or allow_sparse
     if adaptive and (len(recent) < 4 or recent[0][0] > -.14):
-        # On slower cameras four samples may never fit inside 180 ms.
-        # Use the shortest recent span with at least three usable samples.
+        # 相机较慢时，180 毫秒内可能凑不到四帧。
+        # 从最近一帧向前找，凑满至少三个样本和需要的时间跨度即停止。
         recent = []
         for stamp, position in reversed(measurements):
             if end - stamp > .30:
@@ -208,8 +218,9 @@ def estimate_point_velocity(measurements, *, allow_sparse=False):
     return (times @ positions) / (times @ times)
 
 
+# 根据离目标的距离和球速，给新增的积分补偿算一个 0～1 的倍率。
 def rest_gain(ball, target, velocity):
-    """Pause only new integral effort near rest, without changing P, D or the tilt."""
+    """球接近停稳时减缓继续累加，已有补偿和 P、D 项仍照常使用。"""
     if not RETURN_REST:
         return 1.
     offset = target - CENTER
@@ -221,46 +232,44 @@ def rest_gain(ball, target, velocity):
     return 1. - (1. if RIM_GUARD else region) * near * slow
 
 
+# 目标越靠近板心，回中补偿的权重越大。关闭回中补偿时返回零。
 def home_weight(target):
     return float(np.clip((30. - np.linalg.norm(target-CENTER))/20., 0, 1)) if HOME_RETURN else 0.
 
 
+# 更新旧定点分支的微调偏置。精确定点分支会在这里直接返回两轴零值。
 def update_point_trim(trim, ball, target, velocity, frame_dt):
-    """Add trim on stalled axes and unload trim that drives a rolling axis."""
+    """球卡住时沿误差方向逐步加力，补偿正在推着球滚动时逐步卸掉。"""
     if PRECISE_POINT:
-        return np.zeros(2)  # A single integrator handles load and static friction.
+        return np.zeros(2)  # 精确定点统一由 point_load_compensation() 累加补偿。
     error = POINT_AXES @ (target - ball)
     direction = np.sign(error)
     axis_velocity = POINT_AXES @ velocity
     off_target = np.clip((np.abs(error) - POINT_TRIM_DEADBAND) / 12, 0, 1)
-    # Fade out accumulation between 1 and 4 mm/s, independently on each axis.
+    # 两轴各自判断球速，1～4 mm/s 之间逐渐减小新增加的补偿。
     motion = np.clip((np.abs(axis_velocity) - 1.0) / 3.0, 0, 1)
     step = direction * 2.2 * off_target * (1 - motion) * frame_dt
     if RETURN_REST:
         step *= rest_gain(ball, target, velocity)
     if HOME_RETURN:
-        # At the center a stalled 6 mm error was charging both integrators.
+        # 实测板心附近卡在约 6 mm 误差时，两处补偿会同时累加，因此压低这一处。
         step *= 1 - .55 * home_weight(target) * np.clip((15.-np.linalg.norm(target-ball))/9., 0, 1)
     if SOFT_TRIM:
-        # Retain a weak correction near rest so small offsets can still close.
+        # 保留一点纠偏，让快停住的球还能消掉小偏差。
         near = np.clip((5.0 - np.linalg.norm(target - ball)) / 1.5, 0, 1)
         slow = np.clip((5.0 - np.linalg.norm(velocity)) / 3.0, 0, 1)
         step *= 1 - 0.8 * near * slow
-    if QUIET_TRIM:
-        # Suppress only new stall trim. Keep the existing release and braking.
-        near = np.clip((4.0 - np.linalg.norm(target - ball)) / 1.5, 0, 1)
-        slow = np.clip((8.0 - np.linalg.norm(velocity)) / 3.0, 0, 1)
-        step *= 1 - local_weight(target) * near * slow
     correcting = (trim * error >= 0) & (off_target > 0)
     drives_motion = trim * axis_velocity > 0
     decay = np.maximum(np.where(correcting, 0.0, 5.0), 6.0 * motion * drives_motion)
-    # Limit the rate of unloading so the servo does not snap back to level.
+    # 限制每帧卸掉的补偿量，避免舵角突然回跳。
     release = np.minimum(np.abs(trim) * -np.expm1(-decay * frame_dt), 7.0 * frame_dt)
     fraction = point_approach_fraction(ball, target)
     limit = POINT_NEAR_TRIM_LIMIT + fraction * (POINT_FAR_TRIM_LIMIT - POINT_NEAR_TRIM_LIMIT)
     return np.clip(trim - np.sign(trim) * release + step, -limit, limit)
 
 
+# 根据目标离已标定角点的距离，计算该角点保持偏置的使用比例。
 def corner_weight(target):
     offset = target - CENTER
     if tuple(np.sign(offset)) not in CORNER_TILTS:
@@ -268,6 +277,7 @@ def corner_weight(target):
     return float(np.clip((25. - np.linalg.norm(np.abs(offset) - 68.)) / 15., 0., 1.))
 
 
+# 取目标附近实测的保持偏置，同时返回该偏置在当前位置的使用权重。
 def right_equilibrium(target):
     offset = target - CENTER
     if CORNER_HOLD:
@@ -281,8 +291,9 @@ def right_equilibrium(target):
 
 import draw_path, routes
 
+# 随路线进度更新纠偏参数，回中收尾时逐步切换到静止保持的那组参数。
 def draw_home(elapsed):
-    """Blend to the tested stationary gains over the last second of the return."""
+    """板心保持或鼠标点选模式直接使用保持参数，路线模式按进度过渡。"""
     global POINT_P_SCALE, POINT_D_SCALE, POINT_I_RATE, NEAR_D, FINE_GAIN, ADAPT, QUIET
     w = min(1., max(0., elapsed-1-DRAW_PERIOD))
     if DRAW_CFG.get('stage') in ('hold','click'):
@@ -292,11 +303,11 @@ def draw_home(elapsed):
     NEAR_D,FINE_GAIN,ADAPT,QUIET = 1-.13*w,.22*w,.32*w,.28*w
 
 
+# 在球快停稳时，用最近的舵角回报估计仍在生效的动作，避免连续补同一脚。
 def settling_trim(history, stamp, pose, distance, speed, reference):
-    """Discount recently commanded changes before they appear in measured motion.
+    """比较短时和较长时间的舵角均值，保留稳定的水平偏置。
 
-    Subtract the local running mean so a static leveling bias is unaffected.
-    Bypass during travel and large disturbances. Never change edge braking.
+    大幅运动或回报中断时清空历史。边缘制动走单独的分支。
     """
     if (reference>=10 or distance>=23 or speed>=60 or
             (history and stamp-history[-1][0]>.16)):
@@ -311,6 +322,7 @@ def settling_trim(history, stamp, pose, distance, speed, reference):
     return w*np.clip(.31*(average-recent),-.85,.85)
 
 
+# 多帧确认球在目标附近且位移很小时，记住球位和舵角供静止保持使用。
 def rest_lock(old, samples, speed, angles, level, target=CENTER):
     stamp, pos = samples[-1]
     distance = np.linalg.norm(pos-target)
@@ -329,19 +341,20 @@ def rest_lock(old, samples, speed, angles, level, target=CENTER):
     return p.mean(axis=0), np.array(angles)
 
 
+# 根据持续的位置偏差积累有上限的舵角补偿，返回累计值和本帧实际用的部分。
 def point_load_compensation(bias, ball, target, velocity, frame_dt):
-    """Learn a bounded tilt near the selected target from signed position error."""
+    """球靠近目标且速度低时才主要累加，精确定点在前半段计算并返回。"""
     if PRECISE_POINT:
         error = target - ball
         distance = np.linalg.norm(error)
         speed = np.linalg.norm(velocity)
         proximity = np.clip((75.-distance)/40., 0., 1.)
         learn = np.clip((40.-speed)/24., 0., 1.) * np.clip((45.-distance)/15., 0., 1.)
-        # Avoid charging two separate corrections while the ball rests in tolerance.
+        # 球已经在允许误差内停稳时，暂停继续累加。
         pause = np.clip((5.-distance)/.8, 0., 1.) * np.clip((6.-speed)/3., 0., 1.)
         rate = np.clip(POINT_I_RATE * (POINT_AXES @ error), -.65, .65)
         if ADAPT:
-            # Unload faster on approach and learn a sustained offset near rest.
+            # 用速度估计球接下来会到哪。已经在靠近时提前收力，停住仍偏时再补。
             projected = error - .48*velocity
             adapt_weight = ADAPT*np.clip((29-distance)/14,0,1)
             local_rate = np.clip(.095*(POINT_AXES @ projected),-1.,1.)
@@ -354,13 +367,13 @@ def point_load_compensation(bias, ball, target, velocity, frame_dt):
     if radius < 1 and not CENTER_BIAS:
         return np.zeros(2), np.zeros(2)
     offset = ball - target
-    # Apply the local correction only near this target, including as the ball slows.
+    # 局部偏置只在目标附近生效，离开目标区域后逐渐减小。
     reach = max(radius, CENTER_BIAS_RANGE_MM) if CENTER_BIAS else radius
     proximity = np.clip(2 - np.linalg.norm(offset) / min(35.0, reach / 2), 0, 1)
     axis_error = POINT_AXES @ -offset
     signed_error = np.sign(axis_error) * np.maximum(0.0, np.abs(axis_error) - 1.0)
     slow = np.clip((65 - np.linalg.norm(velocity)) / 40, 0, 1)
-    rate = np.clip(.025 * signed_error, -.5, .5) * (1 - .75 * local_weight(target))
+    rate = np.clip(.025 * signed_error, -.5, .5)
     fraction = min(1.0, radius / 65)
     if CENTER_BIAS:
         fraction = max(CENTER_BIAS_LIMIT_FRACTION, fraction)
@@ -371,20 +384,19 @@ def point_load_compensation(bias, ball, target, velocity, frame_dt):
     if RETURN_REST:
         delta *= rest_gain(ball, target, velocity)
     if RETURN_LEAD:
-        # Near lower-right targets, unload stored vertical tilt as the ball
-        # rolls back. Integrate a bounded rate, never jump the output to level.
+        # 球开始回滚时，每帧卸掉一点沿滚动方向的偏置，避免舵角突然回到水平位。
         extent = np.abs(target - CENTER) if RIM_GUARD else target - CENTER
         zone = np.clip((min(extent) - 30.) / 20., 0., 1.)
         excess = bias
         if RIGHT_BALANCE:
             weight, equilibrium = right_equilibrium(target)
-            # Unload relative to the estimated holding tilt at a bounded rate.
+            # 只卸掉超出实测保持舵角的那部分偏置。
             excess = bias - weight * equilibrium
             delta *= 1 - .45 * weight
         home = home_weight(target)
         if home > 0:
-            # Don't learn the large transient error as a permanent tilt.
-            # Relax toward the measured hold estimate if the surplus drives motion.
+            # 回中时的大误差会随滚动消失，因此球速较高时减缓累加。
+            # 已存偏置还在推球时，把多余的偏置逐渐卸掉。
             delta *= 1 - home * .85 * np.clip((np.linalg.norm(velocity)-4.)/12., 0, 1)
             zone = max(zone, home)
             excess = bias - home * HOME_TILT
@@ -401,44 +413,25 @@ def point_load_compensation(bias, ball, target, velocity, frame_dt):
                 delta -= np.sign(horizontal) * amount * HORIZONTAL_PAIR
     bias = np.clip(bias + delta, -limit, limit)
     applied = proximity * bias
-    if APPROACH_BLEND:
-        # Above the lower-left target, applying full local tilt too soon may
-        # stop the descent and push the ball right. Keep learning unchanged.
-        x = float(np.clip((-offset[1] - 8.0) / 27.0, 0.0, 1.0))
-        applied *= 1.0 - .65 * local_weight(target) * x*x*(3.0 - 2.0*x)
     return bias, applied
 
 
+# 从剩余距离算期望滚动速度，临近目标时留出响应和制动所需的距离。
 def point_velocity_reference(offset, kp, kd):
     offset = np.asarray(offset)
     distance = np.linalg.norm(offset)
-    # Leave room for travel during the response delay, then for braking.
+    # 先扣掉反馈生效前仍会滚过的距离，再按预计减速度计算允许球速。
     delay_speed = POINT_BRAKING_ACCEL * POINT_RESPONSE_TIME
     braking_speed = np.sqrt(delay_speed**2 + 2 * POINT_BRAKING_ACCEL * distance) - delay_speed
     maximum = min(POINT_MAX_ROLL_SPEED, braking_speed)
     return offset * min(kp / max(kd, .15), maximum / max(distance, 1e-6))
 
 
-def lateral_correction(offset, target, velocity, kp):
-    """Assist lateral return during approach, without opposing a fast return."""
-    distance = np.linalg.norm(offset)
-    weight = local_weight(target) * np.clip((distance - 6) / 10, 0, 1) * np.clip((70 - distance) / 25, 0, 1)
-    direction = np.sign(offset[0])
-    closing = max(0.0, direction * velocity[0])
-    remaining = max(0.0, abs(offset[0]) - .45 * closing)
-    return POINT_AXES[:, 0] * direction * weight * min(1.2, .20 * kp * remaining)
 
 
-def vertical_brake(offset, target, velocity, kp):
-    """Reduce push along board Y when closing; leave holding and retreat alone."""
-    distance_y = abs(offset[1])
-    approach = max(0., np.sign(offset[1]) * velocity[1])
-    weight = local_weight(target) * np.clip((distance_y - 6.) / 8., 0, 1)
-    weight *= np.clip((55. - np.linalg.norm(offset)) / 20., 0, 1)
-    advance = min(distance_y, EARLY_Y_S * approach)
-    return -VERTICAL_PAIR * np.sign(offset[1]) * weight * min(.75, kp * advance / 10.)
 
 
+# 长距离换点时，按目标区域取一组经验舵角作为补偿初值，供后续逐帧更新。
 def point_seed(target, ball=None):
     if RETURN_SEED and RETURN_LEAD and ball is not None and np.linalg.norm(ball - target) >= 70:
         home = home_weight(target)
@@ -454,60 +447,19 @@ def point_seed(target, ball=None):
             if quadrant in QUADRANT_SEEDS:
                 weight = np.clip((25 - np.linalg.norm(np.abs(offset) - 68.)) / 15, 0, 1)
                 return weight * np.asarray(QUADRANT_SEEDS[quadrant])
-        # Start outside the application radius, so the initial tilt is zero.
+        # 这组偏置只在对应目标区域内使用，超出范围后权重为零。
         weight = np.clip((25 - np.linalg.norm(target - CENTER - [68., 68.])) / 15, 0, 1)
         return weight * RETURN_START
-    if RIGHT_BRAKE and not RIGHT_ONCE and np.linalg.norm(target - RIGHT_TARGET) <= 10:
-        return RIGHT_SEED.copy()
-    return local_weight(target) * LOCAL_SEED
+    return np.zeros(2)
 
 
-class RightHandoff:
-    """One approach per trial. Never reset the integrator when fading out."""
-    def __init__(self, target):
-        self.enabled = RIGHT_ONCE and np.linalg.norm(target - RIGHT_TARGET) <= 10.
-        self.entry = None
-        self.slow_time = 0.
-        self.prev_slow = None
-        self.last_trend = -float("inf")
-
-    def update(self, stamp, distance, bias, speed=float("inf"), fresh=False):
-        if not self.enabled:
-            return 0., np.zeros(2)
-        if self.entry is None and distance <= 5.:
-            self.entry = stamp
-        u = 0. if self.entry is None else min(1., max(0., (stamp - self.entry) / RIGHT_FADE_S))
-        if RIGHT_GATED:
-            if fresh:
-                self.last_trend = stamp
-            slow = distance <= 5. and speed <= 5. and stamp - self.last_trend <= .1
-            if slow and self.prev_slow is not None and 0 < stamp - self.prev_slow <= .1:
-                self.slow_time += stamp - self.prev_slow
-            self.prev_slow = stamp if slow else None
-            u = min(1., self.slow_time / RIGHT_FADE_S)
-        weight = 1. - u*u*(3. - 2.*u)
-        if u >= 1.:
-            self.enabled = False
-        proximity = np.clip(2. - distance / 35., 0., 1.)
-        total = np.clip(bias + weight * RIGHT_SEED, -POINT_LOAD_LIMIT, POINT_LOAD_LIMIT)
-        return weight, proximity * (total - bias)
 
 
-def right_approach_brake(offset, target, velocity):
-    """Extra downward-velocity damping near the right target. Nominal mm."""
-    gap = offset[1]
-    toward = velocity[1]
-    if gap <= (-45 if BRAKE_THROUGH else 0) or gap >= 55 or toward <= 15 or np.linalg.norm(target - RIGHT_TARGET) > 10:
-        return np.zeros(2)
-    # Fade across the boundaries, including off-axis approaches.
-    exit_weight = (gap + 45.) / 15. if BRAKE_THROUGH else gap / 9.
-    w = min(1., (55. - gap) / 20., exit_weight)
-    w *= np.clip((60. - abs(offset[0])) / 25., 0., 1.)
-    return -VERTICAL_PAIR * w * min(1.6, .045 * (toward - 15.))
 
 
+# 球越过目标且靠近右下边时，计算还需增加多少向板内的纵向推力。
 def lower_guard_pull(ball, target, velocity, drive, braking):
-    """Extra inward tilt past the aim point, before or during lower-edge braking."""
+    """输出附加舵角的大小，由调用处按两轴比例施加。"""
     x, y = ball - CENTER
     vy = velocity[1]
     ahead = y + min(20., .25 * max(vy, 0.))
@@ -515,17 +467,18 @@ def lower_guard_pull(ball, target, velocity, drive, braking):
         return 0.
     weight = (min(1., (x - 10) / 25) * min(1., (ahead - 90) / 25)
               * min(1., (ball[1] - target[1]) / 12) * min(1., 1 + vy / 25))
-    # Count existing inward position effort toward the floor. Leave D unchanged.
+    # 先扣掉位置项已经给出的向内推力，保留原来的速度制动。
     inward = -(point_response[1] @ drive) / (point_response[1] @ VERTICAL_PAIR)
     need = max(0., LOWER_GUARD_MAX * weight - max(0., inward))
-    # Scale the pair together to preserve its fitted direction at either D extreme.
+    # 两轴用同一比例缩放。加上速度项后也要给两只舵机留够余量。
     room = POINT_ANGLE_LIMIT + np.minimum(np.sign(VERTICAL_PAIR) * drive,
                                          np.sign(VERTICAL_PAIR) * (drive + braking))
     return max(0., min(need, np.min(room / np.abs(VERTICAL_PAIR))))
 
 
+# 预测球刹停后离板边还有多远，按风险给两轴补上需要的向内舵角。
 def rim_adjustment(ball, velocity, drive, braking):
-    """Estimate clearance after braking. Add only missing inward drive."""
+    """位置项已经在向内推时，只补它不足的部分。"""
     direction = np.sign(ball - (BOARD - 1) / 2)
     clearance = np.minimum(ball, BOARD - 1 - ball)
     outward = direction * velocity
@@ -533,7 +486,7 @@ def rim_adjustment(ball, velocity, drive, braking):
     travel = np.minimum(60., POINT_RESPONSE_TIME * speed + speed**2 / (2 * POINT_BRAKING_ACCEL))
     margin = 45.
     if EARLY_BOTTOM and direction[1] > 0:
-        # Fade the advance at low speed outside the immediate danger zone.
+        # 球速低、离下边还远时，减弱提前介入的程度。
         weight = np.clip(max(speed[1] / 20., (45. - clearance[1]) / 5.), 0., 1.)
         margin = np.array([45., 45. + weight * (BOTTOM_RIM_START - 45.)])
     risk = np.clip((margin - clearance + travel) / 25., 0., 1.)
@@ -542,22 +495,24 @@ def rim_adjustment(ball, velocity, drive, braking):
         return np.zeros(2)
     pairs = np.column_stack((HORIZONTAL_PAIR, VERTICAL_PAIR))
     current = -direction * (point_response @ drive) / np.diag(point_response @ pairs)
-    # Blend rather than jump when the actuator is still pushing outward.
+    # 按风险逐渐提高保护力度，减轻推力从向外转为向内时的突变。
     minimum = 3.5 * risk
     if BOTTOM_RECOVERY and direction[1] > 0:
         close = np.clip((45. - clearance[1]) / 15., 0., 1.)
         minimum[1] += (BOTTOM_PULL_MAX - 3.5) * close * risk[1]
     need = np.maximum(0., minimum - np.maximum(current, 0.) - risk * np.minimum(current, 0.))
     extra = pairs @ (-direction * need)
-    # Scale both axes together, respecting travel with either the old or new D.
+    # 两轴一起缩放，保证只给位置项或同时加速度制动时都满足舵角限幅。
     sign = np.sign(extra)
     room = POINT_ANGLE_LIMIT - np.maximum(sign * drive, sign * (drive + braking))
     scale = min(1., float(np.min(np.maximum(room, 0.) / np.maximum(abs(extra), 1e-12))))
     return scale * extra
 
 
+# 把板面上的球位、目标和球速换成固件使用的参考量，返回可直接发送的串口帧。
 def target_packet(ball, target, velocity, frame_dt, level, kp, kd, *, entering=False, point_trim=None,
-                  right_weight=1., guard_log=None, last_pose=None, rest_pose=None):
+                  guard_log=None, last_pose=None, rest_pose=None):
+    # 先把 X、Y 位置和速度投到两只舵机的作用方向，再从毫米换算为厘米。
     axes = POINT_AXES if point_trim is not None else AXES
     measured = axes @ (ball - CENTER) / 10
     offset = target - ball
@@ -574,36 +529,30 @@ def target_packet(ball, target, velocity, frame_dt, level, kp, kd, *, entering=F
             close = np.clip((30.-np.linalg.norm(offset))/15.,0,1)
             speed *= 1. + (NEAR_D-1.)*slow*close
         reference_speed = axes @ point_velocity_reference(offset, kp, kd) / 10
-        # Start reducing the approach command 160 ms earlier near the chosen point.
-        # Preserve normal feedback for stationary balls, retreating axes and edge braking.
+        # 只对正在朝目标靠近的轴，按预计还会滚过的距离提前收力。
+        # 精确定点看前方 35 毫秒，旧分支看 160 毫秒。边缘制动传入的 P 为零。
         near = np.clip((35.0 - np.linalg.norm(offset)) / 20.0, 0.0, 1.0)
         axis_error = axes @ offset
         lookahead = .035 if PRECISE_POINT else .16
         advance = np.minimum(np.abs(axis_error), lookahead * np.maximum(0.0, np.sign(axis_error) * (10 * speed)))
         reference_speed -= near * np.sign(axis_error) * np.minimum(
             np.abs(reference_speed), kp / max(kd, .15) * advance / 10)
-        # Beyond 15 mm, help slow axes reach their planned speed (speeds here are cm/s).
-        # Fade the extra drive with distance and remove it as each axis catches up.
+        # 离目标超过 15 mm 时，给落后于参考速度的轴额外推力。
+        # 靠近目标或球速追上后逐渐撤掉这份推力。此处速度单位为 cm/s。
         far_weight = np.clip((np.linalg.norm(offset) - 15.0) / 35.0, 0, 1)
         toward = np.maximum(0, np.sign(reference_speed) * speed)
         shortfall = np.maximum(0, np.abs(reference_speed) - toward)
         extra_drive = EXTRA_SCALE * far_weight * np.sign(reference_speed) * np.minimum(.70 * shortfall, 2.8)
         if PRECISE_POINT and kp > 0 and FINE_GAIN:
-            # Bounded correction for static friction. Taper when rolling, far
-            # from the target or near zero; never alter the edge-brake mode.
+            # 给接近目标且滚得慢的球少量推力，抵消静摩擦。
+            # 已在滚动、离目标较远或误差趋近于零时逐渐减弱。
             lead_error = axes @ (offset - .085 * velocity)
             factor = close * slow * min(1.,np.linalg.norm(offset)/3.)
             extra_drive += factor * FINE_GAIN * np.tanh(lead_error/5.)
-        if LATERAL_DRIVE and kp > 0:
-            extra_drive += lateral_correction(offset, target, velocity, kp)
-        if EARLY_Y_S and kp > 0:
-            extra_drive += vertical_brake(offset, target, velocity, kp)
-        if RIGHT_BRAKE and kp > 0 and right_weight > 0:
-            extra_drive += right_weight * right_approach_brake(offset, target, velocity)
         position_drive = np.clip(max(kd, .15) * reference_speed + point_trim + extra_drive,
                                  -POINT_ANGLE_LIMIT, POINT_ANGLE_LIMIT)
-        # Reserve enough travel for braking at any setting of the D slider.
-        # The STM32 can use the preceding frame's gain for one update.
+        # 按 D 的上限预留制动所需的舵角余量。
+        # 滑块刚改动时，STM32 有一轮仍可能用到上一帧的增益。
         braking = np.clip(-POINT_MAX_KD * speed,
                           -POINT_ANGLE_LIMIT - position_drive, POINT_ANGLE_LIMIT - position_drive)
         if LOWER_GUARD:
@@ -623,8 +572,8 @@ def target_packet(ball, target, velocity, frame_dt, level, kp, kd, *, entering=F
             speed = np.zeros(2)
             last_pose = None
         if PRECISE_POINT and kp>0 and QUIET and last_pose is not None and not entering:
-            # Keep a quiet servo close to its prior output only while the
-            # predicted ball remains near target. Full braking on exit.
+            # 预测球还会留在目标附近时，让舵角接近上一次输出，减小抖动。
+            # 预测球会离开时，逐渐恢复正常的位置项和速度制动。
             edge = max(np.linalg.norm(offset),np.linalg.norm(offset-.20*velocity))
             w = QUIET*np.clip((7.5-edge)/3,0,1)*np.clip((15-np.linalg.norm(velocity))/9,0,1)
             if w>0:
@@ -636,21 +585,23 @@ def target_packet(ball, target, velocity, frame_dt, level, kp, kd, *, entering=F
             smoothing=DRAW_CFG.get("filter",.22)
     else:
         speed = np.clip(speed, -6.0, 6.0)
-    # Upstream PWM is centered at a fixed factory offset. Encode our mechanical
-    # level as a reference bias. The STM32 still evaluates P and D and drives PWM.
+    # 固件的 PWM 零位是固定的。把台架实测水平角折算进参考位置，
+    # 交给 STM32 计算位置项和速度项，再由 STM32 输出 PWM。
     reference = measured + (position_drive + np.asarray(level)) / FIRMWARE_KP
     payload = bytearray(97)
     struct.pack_into('<5f', payload, 0, .04, *reference, *speed)
-    payload[36] = 3  # Automatic; control and trajectory fields remain PID / point.
+    payload[36] = 3  # 自动控制模式，其余模式字段保留为 PID 和定点。
     struct.pack_into('<2f', payload, 48, *measured)
-    # In upstream PID mode Y uses the parameters stored in the PV slots.
+    # 沿用原固件的字段约定，PID 模式的 Y 轴增益从 PV 字段读入。
     struct.pack_into('<6f', payload, 56, FIRMWARE_KP[0], 0.0, kd, FIRMWARE_KP[1], kd,
                      0.0 if entering else smoothing)
     struct.pack_into('<f', payload, 92, frame_dt)
     payload[96] = 1
+    # 在 97 字节有效载荷前加 AA 55 帧头，末尾加有效载荷的逐字节异或校验。
     return b'\xaa\x55' + payload + bytes((reduce(xor, payload, 0),))
 
 
+# 按面积、圆度和与上一帧球位的距离筛选轮廓，返回最符合条件的球心。
 def contour_center(mask, minimum, maximum, circularity, previous=None, expected_area=None,
                    *, max_distance=None, solid_outline=False):
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -662,7 +613,7 @@ def contour_center(mask, minimum, maximum, circularity, previous=None, expected_
         outline = contour
         outline_area = area
         if solid_outline:
-            # A logo can notch the white mask without changing the ball's outline.
+            # 球上的标记可能让白色区域有缺口，用凸包估计外轮廓。
             outline = cv2.convexHull(contour)
             outline_area = cv2.contourArea(outline)
             if area < .90 * outline_area:
@@ -682,7 +633,8 @@ def contour_center(mask, minimum, maximum, circularity, previous=None, expected_
 
 RECOVERED = 0
 
-def track(warped, previous=None, find_laser=False, *, recover_white=False):
+# 在拉正后的台面图里找白球，必要时在上一帧球位附近换阈值重试。
+def track(warped, previous=None, *, recover_white=False):
     global RECOVERED
     hsv = cv2.cvtColor(warped, cv2.COLOR_BGR2HSV)
     white = cv2.inRange(hsv, (0, 0, 157), (179, 105, 255))
@@ -690,12 +642,12 @@ def track(warped, previous=None, find_laser=False, *, recover_white=False):
     kernel = np.ones((3, 3), dtype=np.uint8)
     white = cv2.morphologyEx(white, cv2.MORPH_OPEN, kernel)
     white = cv2.morphologyEx(white, cv2.MORPH_CLOSE, kernel)
-    # Reject distant candidates before ranking so they cannot hide the tracked ball.
+    # 评分前先排除离上一帧球位太远的轮廓，避免把反光选成球。
     ball = contour_center(white, MIN_WHITE_BALL_AREA, 2550, .86 if recover_white else .69,
                           previous, 1250, max_distance=45, solid_outline=recover_white)
     if ball is None and recover_white and previous is not None:
-        # Bright board reflections can merge with the white disk. Require
-        # the same round object at two higher thresholds and a recent track.
+        # 白球可能和台面反光连成一块。提高亮度阈值后，要求在最近球位附近
+        # 找到位置一致的圆形轮廓，才接受为重新识别到的球。
         prev=None
         for value in (182,202,221,237):
             bright=cv2.inRange(hsv,(0,0,value),(179,85,255))
@@ -708,47 +660,54 @@ def track(warped, previous=None, find_laser=False, *, recover_white=False):
                 break
             prev=center
     if ball is None and recover_white and previous is not None:
-        # A tracked ball can become dim on part of the board. Accept a round
-        # candidate close to its last location, never a wider reacquisition.
+        # 有些区域的球看起来更暗。降低亮度门槛，但只在上一帧球位附近找。
         dim_white = cv2.inRange(hsv, (0, 0, 125), (179, 105, 255))
         dim_white[:12] = dim_white[-12:] = dim_white[:, :12] = dim_white[:, -12:] = 0
         dim_white = cv2.morphologyEx(dim_white, cv2.MORPH_OPEN, kernel)
         ball = contour_center(dim_white, MIN_WHITE_BALL_AREA, 2000, .88, previous, 1250,
                               max_distance=16, solid_outline=True)
-    if not find_laser:
-        return ball, None
-    red = (cv2.inRange(hsv, (0, 105, 190), (12, 255, 255)) |
-           cv2.inRange(hsv, (166, 105, 190), (179, 255, 255)))
-    red[:18] = red[-18:] = red[:, :18] = red[:, -18:] = 0
-    return ball, contour_center(red, 2, 110, .28, expected_area=12)
+    return ball
 
 
+# 用后台线程读指定的 USB 摄像头，把最新有效画面交给控制循环。
 class Camera:
+    # 准备最新画面和停止信号，随后启动取图线程。
     def __init__(self):
         self.latest = None
         self.message = '正在连接外接摄像头…'
         self.stop = Event()
         Thread(target=self.capture, daemon=True).start()
 
+    # 打开外接摄像头，把读取时刻与图像一起写入 latest，退出时释放摄像头。
     def capture(self):
-        entries = [camera for camera in enumerate_cameras(cv2.CAP_MSMF)
+        while not self.stop.is_set():
+            try:
+                self.capture_once()
+            except (cv2.error, OSError) as error:
+                self.message = f'摄像头重连中：{error}'
+            self.stop.wait(1)
+
+    def capture_once(self):
+        entries = [camera for camera in enumerate_cameras(cv2.CAP_DSHOW)
                    if (camera.vid, camera.pid) == (0x0C45, 0x6368)]
         if len(entries) != 1:
-            self.message = '未找到亚博外接 USB 摄像头'
+            self.message = '等待外接 USB 摄像头，正在自动重试'
             return
-        cap = cv2.VideoCapture(entries[0].index, cv2.CAP_MSMF)
+        cap = cv2.VideoCapture(entries[0].index, cv2.CAP_DSHOW)
         try:
-            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
             cap.set(cv2.CAP_PROP_FPS, 30)
-            first_deadline = monotonic() + 5
+            # DirectShow 设置分辨率或帧率时可能重新选择 YUY2，因此最后指定 MJPG。
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
+            last_good = monotonic()
             while not self.stop.is_set():
                 okay, frame = cap.read()
                 if okay and frame is not None and frame.max() > 8:
-                    self.latest = (monotonic(), frame)
-                elif self.latest is None and monotonic() > first_deadline:
-                    self.message = '外接摄像头暂无图像，请检查接线或关闭其他预览'
+                    last_good = monotonic()
+                    self.latest = (last_good, frame)
+                elif monotonic() - last_good > 5:
+                    self.message = '外接摄像头暂无图像，正在重新打开'
                     return
                 else:
                     sleep(.025)
@@ -756,9 +715,11 @@ class Camera:
             cap.release()
 
 
+# 管理一场演示中的相机、串口、目标、跟踪状态与日志。
 class Demo:
     stroke_mode = False
 
+    # 创建一次演示的状态，连接设备，并安排第一轮 tick()。
     def __init__(self, root):
         self.root = root
         self.root.title('板球控制台 · SeniorX52 复现')
@@ -778,7 +739,7 @@ class Demo:
         self.last_seen = 0.0
         self.last_velocity_at = 0.0
         self.last_tracked_ball = None
-        self.ball = self.laser = self.setpoint = None
+        self.ball = self.setpoint = None
         self.velocity = np.zeros(2)
         self.point_trim = np.zeros(2)
         self.point_load_bias = np.zeros(2)
@@ -805,6 +766,7 @@ class Demo:
         root.bind('<Escape>', lambda _event: self.park('已回平'))
         root.after(25, self.tick)
 
+    # 创建桌面预览、状态提示和操作控件，把鼠标及按钮事件接到相应方法。
     def build_ui(self):
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(1, weight=1)
@@ -827,6 +789,7 @@ class Demo:
         side.grid(row=0, column=1, rowspan=2, sticky='ns')
         side.columnconfigure((0, 1), weight=1)
 
+        # 把一个控件放到侧栏指定行，占满两列。
         def span(widget, row):
             widget.grid(row=row, column=0, columnspan=2, sticky='ew', pady=4)
 
@@ -860,6 +823,7 @@ class Demo:
         self.preview_image = None
         self.display_rect = None
 
+    # 按设备编号找唯一的 CH340，尝试以 921600 波特率打开串口。
     def connect(self):
         ports = [port.device for port in comports() if (port.vid, port.pid) == (0x1A86, 0x7523)]
         if len(ports) != 1:
@@ -870,6 +834,7 @@ class Demo:
         except serial.SerialException:
             return False
 
+    # 发送给定的自动控制帧。没传帧时，改发当前水平舵角的手动指令。
     def send(self, *, packet=None):
         if self.link is None and not self.connect():
             self.status.set('CH340 串口未连通。检查 USB 后可再次启动。')
@@ -889,6 +854,7 @@ class Demo:
             self.status.set(f'串口连接中断 · {error}')
             return False
 
+    # 退出自动控球，清空保护和补偿状态，再发一条水平舵角指令。
     def park(self, message):
         self.active = False
         self.point_armed = False
@@ -904,18 +870,20 @@ class Demo:
             return True
         return False
 
+    # 校验输入框里的两轴水平舵角，更新本次运行的水平位并发送指令。
     def apply_level(self):
         try:
             candidate = (float(self.x.get()), float(self.y.get()))
         except ValueError:
             self.status.set('请填两个数字作为水平舵角')
             return
-        if not all(-24 <= angle <= 24 for angle in candidate):
-            self.status.set('水平舵角须在 ±24° 内')
+        if not (-32 <= candidate[0] <= 32 and -24 <= candidate[1] <= 24):
+            self.status.set('水平角范围：X 为 ±32°，Y 为 ±24°')
             return
         self.level = candidate
         self.park(f'已发送手动水平角  X {candidate[0]:g}°  Y {candidate[1]:g}°')
 
+    # 检查标定和球位，按模式进入待命或直接开始自动控球。
     def start(self):
         now = monotonic()
         if self.picking is not None:
@@ -936,13 +904,11 @@ class Demo:
         if self.mode.get() == PATH and len(self.path) < 2:
             self.status.set('在板面上按住鼠标画一条线，再启动')
             return
-        if self.mode.get() == LASER and self.laser is None:
-            self.status.set('激光点还未识别。把光点移到板中央附近。')
-            return
         if not self.send():
             return
         self.begin_control(now)
 
+    # 记录开始时间，准备路线计时器、目标和初始补偿。
     def begin_control(self, now):
         self.carry_level=False
         self.rest=None
@@ -962,16 +928,17 @@ class Demo:
         self.entering = True
         self.point_trim.fill(0)
         self.point_load_bias[:] = point_seed(self.setpoint, self.ball)
-        self.handoff = RightHandoff(self.setpoint)
         self.start_button.state(['disabled'])
         self.status.set('自动运行中 · STM32 计算舵角')
 
+    # 进入四角标定模式，下一次鼠标点击从左上角开始记录。
     def pick_corners(self):
         if self.active or self.point_armed:
             self.park('已回平')
         self.picking = []
         self.status.set('按顺序点板的左上、右上、右下、左下')
 
+    # 把鼠标点击换成画面比例，再按当前状态收集四角、选目标或起笔。
     def click(self, event):
         if self.display_rect is None:
             return
@@ -1002,11 +969,13 @@ class Demo:
             self.redrawn = True
         self.set_clicked_target(fraction)
 
+    # 拖动时把鼠标位置转换为画面比例，并交给 set_clicked_target() 记录笔迹。
     def drag(self, event):
         if self.mode.get() == PATH and not self.point_armed and not (self.active and self.filming) and self.picking is None and self.display_rect is not None:
             l, t, w, h = self.display_rect
             self.set_clicked_target(((event.x - l) / w, (event.y - t) / h))
 
+    # 把画面中的输入点映射到板面坐标，更新定点目标或追加一个手绘点。
     def set_clicked_target(self, fraction):
         if not hasattr(self, 'warp'):
             return
@@ -1019,7 +988,6 @@ class Demo:
                 return
             self.goal = point
             if self.active:
-                self.handoff.enabled = False
                 self.setpoint = point.copy()
             self.point_holding = False
             self.point_trim.fill(0)
@@ -1030,39 +998,27 @@ class Demo:
             if not self.path or np.linalg.norm(self.path[-1] - point) > 3:
                 self.path.append(point)
 
+    # 运行中切换模式时先回平，待机时提示新模式的操作方式。
     def change_mode(self, _event):
         if self.active or self.point_armed:
             self.park('已回平 · 选好新目标后再启动')
         else:
-            instructions = {POINT: '点板面选目标，或使用默认中心', CIRCLE: '准备绕圆 · 半径 30 mm，周期 12 秒',
-                            EIGHT: '准备绕八字 · 周期 16 秒', PATH: '在板面上按住鼠标拖出路线',
-                            LASER: '把红色激光点放到板中央附近'}
+            instructions = {POINT: '点板面选目标，或使用默认中心',
+                            PATH: '在板面上按住鼠标拖出路线'}
             self.status.set(instructions[self.mode.get()])
 
+    # 返回此刻的目标位置。沿路线时按路线进度取点，点选中止后返回板心。
     def trajectory(self, elapsed):
         if DRAW_CFG.get('stage')=='click' and (self.session or {}).get('abort'):
             return CENTER.copy()
         mode = self.mode.get()
         if mode == PATH and self.stroke_mode:
             return CENTER + self.plan.at(elapsed)
-        if mode == CIRCLE:
-            phase = elapsed * 2 * np.pi / 12
-            return CENTER + 30 * np.array((np.cos(phase), np.sin(phase)))
-        if mode == EIGHT:
-            phase = elapsed * 2 * np.pi / 16
-            return CENTER + 35 * np.array((np.sin(phase), np.sin(phase) * np.cos(phase)))
-        if mode == PATH and len(self.path) >= 2:
-            points = np.asarray(self.path)
-            lengths = np.r_[0, np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]
-            return np.array([np.interp(elapsed * 19, lengths, axis) for axis in points.T])
-        if mode == LASER:
-            if self.laser is None:
-                return self.setpoint if self.setpoint is not None else CENTER
-            delta = self.laser - CENTER
-            return CENTER + delta * min(1, 88 / max(1, np.linalg.norm(delta)))
         return self.goal
 
+    # 处理一张新相机图像。stamp 是读到这张图像的单调时钟时间，单位为秒。
     def process(self, stamp, frame):
+        # 拉正台面并识别球心。逆矩阵留到最后，把球和准星画回原图。
         frame_dt = np.clip(stamp - self.last_frame, .010, .12)
         self.last_frame = stamp
         self.frame_size = np.float32((frame.shape[1], frame.shape[0]))
@@ -1073,20 +1029,22 @@ class Demo:
         drawing = self.stroke_mode and self.mode.get() == PATH
         point_mode = self.mode.get() == POINT or drawing
         prior = self.last_tracked_ball if stamp - self.last_seen < .20 else None
-        self.ball, self.laser = track(warped, prior, self.mode.get() == LASER, recover_white=point_mode)
+        self.ball = track(warped, prior, recover_white=point_mode)
         if self.active and self.ball is None and prior is not None and not getattr(self,'loss_saved',False):
             self.loss_saved=True
             import threading
+            # 在后台保存丢球那一帧，供事后检查反光和标定位置。
             def keep(board, key):
                 cv2.imencode('.png',board)[1].tofile('results/lost-'+str(key)+'.png')
             threading.Thread(target=keep,args=(warped.copy(),int(stamp*1000)),daemon=True).start()
         if self.ball is not None:self.loss_saved=False
         if not self.active and not self.point_armed:
-            # Check the old loss region without issuing control commands.
+            # 待机时统计之前容易丢球的区域里识别是否连续。
             here=self.ball is not None and np.linalg.norm(self.ball-CENTER-[73,-20])<20
             self.right_frames=getattr(self,'right_frames',0)+int(here)
             self.right_run=getattr(self,'right_run',0)+1 if here else 0
             self.right_best=max(getattr(self,'right_best',0),self.right_run)
+        # 更新球速。定点待命时，有球速估计且球进入有效区域才接管。
         trend = None
         sparse_fit = False
         if self.ball is None:
@@ -1114,11 +1072,13 @@ class Demo:
                 if stamp - old_time > .060:
                     self.velocity = self.velocity * .4 + .6 * (self.ball - old_pos) / (stamp - old_time)
 
+        # 速度反馈太久没有更新时，退出自动控制并发回平指令。
         if (self.active and point_mode and (BOTTOM_RECOVERY or RIGHT_BALANCE)
                 and stamp - self.last_velocity_at > .30):
             self.park('测速超过 0.30 秒未更新，已回平')
         if self.active:
             if drawing:
+                # 更新路线进度并取此刻的准星。检测到路线风险时转入回中。
                 self.path_clock.step(stamp-self.phase_start,
                                      None if self.ball is None else self.ball-CENTER, DRAW_CFG,self.plan)
                 if self.ball is not None and routes.hazard(self.ball-CENTER,self.velocity) and not self.session.get("abort"):
@@ -1134,18 +1094,17 @@ class Demo:
                 point_inside_board(self.ball) if point_mode
                 else np.linalg.norm(self.ball - CENTER) <= BALL_CONTROL_RADIUS
             )
-            right_weight = 0. if RIGHT_ONCE else 1.
             guard_log = ([0.] * (3 if RIM_GUARD else 1)) if LOWER_GUARD else None
-            transient = (0., 0.)
+            # 恢复追踪需要重新看到球，并且已经能估出有效球速。
             if self.point_reacquiring and inside and trend is not None:
                 self.point_reacquiring = False
                 self.point_load_bias[:] = point_seed(self.goal)
                 self.status.set('已重新识别 · 继续追踪目标')
+            # 优先处理丢球、越界和冲边，再进入正常的目标跟踪。
             if point_mode and (self.ball is None or self.point_reacquiring):
                 if not self.point_reacquiring:
                     self.status.set('暂未识别到球 · 保持水平并重新识别')
                 self.point_reacquiring = True
-                self.handoff.enabled = False
                 self.point_load_bias.fill(0)
                 self.point_holding = False
                 self.edge_braking = False
@@ -1164,6 +1123,7 @@ class Demo:
             elif not inside:
                 self.park('已回平 · 球离开试验范围')
             elif point_mode and point_needs_edge_braking(self.ball, self.velocity, self.goal):
+                # 暂时把 P 设为零，把舵机动作优先留给速度制动和边缘保护。
                 if not self.edge_braking:
                     self.status.set('球正冲向边缘 · 制动中')
                 self.point_holding = False
@@ -1173,10 +1133,10 @@ class Demo:
                                                entering=self.entering or not self.edge_braking,
                                                point_trim=self.point_trim, guard_log=guard_log))
                 self.edge_braking = True
-                self.handoff.enabled = False
                 self.point_load_bias.fill(0)
                 self.entering = False
             else:
+                # 正常跟踪时先判断球是否停稳，再算静止补偿或移动路线的前馈。
                 holding = point_mode and point_can_hold(self.ball, self.goal, self.velocity, self.point_holding)
                 if self.point_holding != holding or self.edge_braking:
                     self.status.set('目标附近 · 低速保持' if holding else '自动运行中 · STM32 计算舵角')
@@ -1200,22 +1160,19 @@ class Demo:
                         rate=self.path_clock.rate
                         tangent = (self.trajectory(elapsed+.10) - self.trajectory(elapsed-.10)) / .20
                         local = DRAW_LEVEL_OFFSET + DRAW_TILT_MAP @ ((self.goal-CENTER)/30.)
-                        # Offset derivative drag at the planned speed. Keep measured
-                        # velocity and the true moving target in the feedback loop.
-                        # Retain part of the rolling push when slowing to avoid sticking.
+                        # 用准星的计划速度估计维持滚动所需的推力。
+                        # 反馈仍使用实测球速和当前目标。路线放慢时保留部分推力，防止球卡住。
                         rolling=rate if DRAW_CFG.get("signed") else 1.-DRAW_CFG.get("couple",.55)*(1.-rate)
                         if DRAW_CFG.get("signed"):
                             axis=tangent/max(6.,np.linalg.norm(tangent))
-                            # Trim rolling push only when ahead and moving faster
-                            # than the reference. Avoid another braking pulse when
-                            # a slow ball is already waiting for the crosshair.
+                            # 球超前且比准星还快时才减小这份推力。
+                            # 球已在前方减速等准星时，避免再给一次制动。
                             ahead_mm=axis@(self.ball-self.goal)
                             excess=axis@(self.velocity-rate*tangent)
                             rolling*=1.-DRAW_CFG.get("coast",.12)*np.clip(ahead_mm/7.,0,1)*np.clip(excess/15.,0,1)
                         feed = FEED * rolling * kd * POINT_D_SCALE * (POINT_AXES @ tangent) / 10.
-                        # Along-track lag matters less than shape in a demo.
-                        # Reduce only tangential position gain near the drawing;
-                        # keep the real time target in the log and full braking.
+                        # 沿路线稍微落后时，少给一点沿切线追赶的力，优先把形状走对。
+                        # 日志仍记当时的准星位置，速度制动仍按原强度计算。
                         fade = min(1.,max(0.,min(elapsed-2.,2+DRAW_PERIOD-elapsed)))
                         if fade and DRAW_CFG.get("normal"):
                             normal=np.array([-tangent[1],tangent[0]])/max(1.,np.linalg.norm(tangent))
@@ -1231,8 +1188,8 @@ class Demo:
                         feed+=ACCEL*np.clip(POINT_AXES @ accel * rate**2,-40.,40.)/40.
                         if (DRAW_CFG['stage']=='circle' and DRAW_CFG.get('predict',0.)
                                 and fade and self.angles and stamp-self.last_reply_at<.15):
-                            # Dampen recent departures from the rolling tilt,
-                            # preserving steady slope and centripetal drive.
+                            # 用近期和较长时间舵角的差估计额外扰动，
+                            # 压掉短时波动，同时保留稳定坡度和转弯所需的推力。
                             pose=np.asarray(self.angles)-self.level-local-self.point_load_bias
                             pose-=ACCEL*np.clip(POINT_AXES@accel*rate**2,-40.,40.)/40.
                             self.pending_tilts.append((stamp, pose))
@@ -1242,6 +1199,7 @@ class Demo:
                             gain=min(.48,DRAW_CFG['predict']*4.)
                             feed-=fade*np.clip(gain*(recent-slow),-.72,.72)
                         if DRAW_CFG['stage']=='eight' and fade:
+                            # 八字的分段实测补偿在相邻采样点间平滑过渡。
                             if DRAW_CFG.get('trim_knots'):
                                 q=np.clip(16*(elapsed-2)/DRAW_PERIOD,0,16)
                                 j=min(15,int(q))
@@ -1269,33 +1227,30 @@ class Demo:
                             self.point_trim+=self.carry_offset*(1.-z*z*(3.-2.*z))
                     self.point_load_bias, holding_tilt = point_load_compensation(
                         self.point_load_bias, self.ball, self.setpoint, self.velocity, 0. if lock else frame_dt)
-                    if RIGHT_ONCE:
-                        right_weight, transient = self.handoff.update(
-                            stamp, np.linalg.norm(self.ball - self.setpoint), self.point_load_bias,
-                            np.linalg.norm(self.velocity), trend is not None)
-                        holding_tilt += transient
                 else:
                     desired = self.trajectory(stamp - self.phase_start)
                     offset = desired - self.setpoint
                     self.setpoint += offset * min(1, 25 * frame_dt / max(1.e-6, np.linalg.norm(offset)))
+                # 用这一帧的球位、目标和速度生成报文，再发送给 STM32。
                 self.send(packet=target_packet(self.ball, self.setpoint, self.velocity, frame_dt, self.level,
-                                               kp, kd, entering=self.entering, right_weight=right_weight, guard_log=guard_log,
+                                               kp, kd, entering=self.entering, guard_log=guard_log,
                                                point_trim=self.point_trim + holding_tilt if point_mode else None,
                                                last_pose=self.angles,rest_pose=lock[1] if lock else None))
                 self.entering = False
+            # CSV 以板心为原点，分别记录检测位置、控制目标、舵角回报和保护状态。
             logged_ball = self.ball - CENTER if self.ball is not None else ('', '')
             logged_target = self.setpoint - CENTER
             self.rows.append((round(stamp - self.started, 4), self.mode.get(), *logged_ball,
                               *logged_target, *(self.angles or ('', '')), self.ball is not None,
                               kp, kd, *self.point_trim, self.point_holding, self.edge_braking,
                               self.point_reacquiring, *self.point_load_bias)
-                             + ((right_weight, *transient) if RIGHT_ONCE else ())
                              + (tuple(guard_log) if LOWER_GUARD else ())
                              + ((*self.velocity, stamp-self.last_velocity_at if point_mode else '')
                                 if RIGHT_BALANCE else ())
                              + ((sparse_fit,) if RIGHT_BALANCE and not BOTTOM_RECOVERY else ())
                              + ((self.path_clock.u,self.path_clock.rate) if self.stroke_mode else ()))
 
+        # 在原始相机画面上叠加台面边界、规划路线、球的实测轨迹与准星。
         annotated = frame.copy()
         panel = getattr(self,'defense_panel',None)
         if panel is None and not self.active and not self.point_armed:
@@ -1319,17 +1274,6 @@ class Demo:
             cv2.polylines(annotated, [camera_to_board(self.path, inverse).astype(int)], False,
                           (40, 180, 255), 3, cv2.LINE_AA)
         planned = self.setpoint if self.active and not point_mode else self.goal
-        if RIGHT_BRAKE and point_mode and not self.active and np.linalg.norm(planned - RIGHT_TARGET) <= 10:
-            x, y = map(int, camera_to_board([planned - [0., 130.]], inverse)[0])
-            cv2.circle(annotated, (x, y), 34, (220, 95, 255), 3, cv2.LINE_AA)
-            cv2.putText(annotated, 'START', (x+41, y+7), cv2.FONT_HERSHEY_SIMPLEX,
-                        .8, (220, 95, 255), 2, cv2.LINE_AA)
-        if LOCAL_LOAD and point_mode and not self.active and local_weight(planned) == 1:
-            # Visual only. Match the measured starting position in approach run 2.
-            x, y = map(int, camera_to_board([planned + [5.75, -138.12]], inverse)[0])
-            cv2.circle(annotated, (x, y), 34, (220, 95, 255), 3, cv2.LINE_AA)
-            cv2.putText(annotated, 'START', (x+41, y+7), cv2.FONT_HERSHEY_SIMPLEX,
-                        .8, (220, 95, 255), 2, cv2.LINE_AA)
         destination = camera_to_board([planned], inverse)[0]
         if drawing and self.active and DRAW_CFG.get('stage')=='click':
             corners=CENTER+np.array([[-80,-80],[80,-80],[80,80],[-80,80]])
@@ -1348,12 +1292,12 @@ class Demo:
                 parts=np.split(pixels,np.where(np.diff(times)>.12)[0]+1)
                 cv2.polylines(annotated,parts,False,(85,245,145),3,cv2.LINE_AA)
         cv2.drawMarker(annotated, tuple(destination.astype(int)), (50, 180, 255), cv2.MARKER_CROSS, 31, 3)
-        for point, color in ((self.ball, (105, 252, 102)), (self.laser, (55, 65, 255))):
-            if point is not None:
-                pixel = camera_to_board([point], inverse)[0]
-                cv2.circle(annotated, tuple(pixel.astype(int)), 27, color, 3, cv2.LINE_AA)
+        if self.ball is not None:
+            pixel = camera_to_board([self.ball], inverse)[0]
+            cv2.circle(annotated, tuple(pixel.astype(int)), 27, (105, 252, 102), 3, cv2.LINE_AA)
         self.display(annotated)
 
+    # 等比例缩放并居中显示预览，同时记下鼠标点击换算所需的显示区域。
     def display(self, frame):
         h, w = frame.shape[:2]
         view_w, view_h = max(self.view.winfo_width(), 1), max(self.view.winfo_height(), 1)
@@ -1369,6 +1313,7 @@ class Demo:
             self.view.coords(self.overlay, left, top)
             self.view.itemconfigure(self.overlay, image=self.preview_image)
 
+    # 更新桌面状态和小图，分别画 X、Y 轴最近的实测位置和目标位置。
     def update_plot(self):
         self.plot.delete('data')
         w, h = self.plot.winfo_width(), self.plot.winfo_height()
@@ -1390,6 +1335,7 @@ class Demo:
                 if len(points) > 1:
                     self.plot.create_line(*[value for pt in points for value in pt], fill=color, width=2, tags='data')
 
+    # 读取串口回报并检查设备超时，有新相机画面时调用 process()。
     def tick(self):
         now = monotonic()
         if self.link is not None:
@@ -1429,8 +1375,10 @@ class Demo:
         if now - getattr(self, 'plot_updated', 0) > .25:
             self.update_plot()
             self.plot_updated = now
+        # 把下一次检查排入界面事件队列，等待期间还能响应按钮和鼠标。
         self.root.after(23, self.tick)
 
+    # 把已记录的数据写为 CSV。仍在控球时先回平，再弹出保存窗口。
     def export(self):
         if not self.rows:
             self.status.set('完成一次自动试验后即可导出数据')
@@ -1446,6 +1394,7 @@ class Demo:
                 writer.writerows(self.rows)
             self.status.set(f'已导出 {len(self.rows)} 行实验数据')
 
+    # 结束演示，通知取图线程退出，关闭串口并销毁窗口。
     def close(self):
         if self.active:
             self.park('已回平')
@@ -1455,6 +1404,7 @@ class Demo:
         self.root.destroy()
 
 
+# 直接运行本文件时启动基础桌面窗口，正式演示由 host/run.py 加载此模块。
 if __name__ == '__main__':
     cv2.setLogLevel(0)
     window = tk.Tk()

@@ -86,9 +86,9 @@ def _pick_font(available, candidates, fallback):
 class Console:
     draw_radius = routes.PLAN_RADIUS
 
-    def __init__(self, app, ui):
+    def __init__(self, app, controller_module):
         self.app = app
-        self.ui = ui
+        self.controller_module = controller_module
         self.root = app.root
         self.selected = 'click'
         self.draft = []
@@ -473,7 +473,7 @@ class Console:
                 )
                 style.configure('Console.Horizontal.TScale', background=SIDEBAR, troughcolor=SIDEBAR)
                 return
-            except self.ui.tk.TclError:
+            except self.controller_module.tk.TclError:
                 pass
         style.configure(
             'Console.Horizontal.TScale',
@@ -486,7 +486,7 @@ class Console:
 
     def label(self, parent, text='', *, size=10, color=INK, background=STUDIO,
               role='sans', variable=None, anchor='w', **options):
-        return self.ui.tk.Label(
+        return self.controller_module.tk.Label(
             parent,
             text=text,
             textvariable=variable,
@@ -513,12 +513,12 @@ class Console:
         }
         for corner in corners:
             photo = self._corner_mask(radius, outer, inner, corner)
-            cap = self.ui.tk.Label(widget, image=photo, bd=0, highlightthickness=0, bg=outer)
+            cap = self.controller_module.tk.Label(widget, image=photo, bd=0, highlightthickness=0, bg=outer)
             cap.place(**anchors[corner])
             cap.lift()
 
     def build(self):
-        tk, app, root = self.ui.tk, self.app, self.root
+        tk, app, root = self.controller_module.tk, self.app, self.root
         root.configure(bg=STUDIO)
         screen_w, screen_h = root.winfo_screenwidth(), root.winfo_screenheight()
         width = min(1480, screen_w - 42)
@@ -819,7 +819,7 @@ class Console:
         )
 
     def separator(self, parent, row):
-        self.ui.tk.Frame(parent, height=1, bg=HAIRLINE).grid(
+        self.controller_module.tk.Frame(parent, height=1, bg=HAIRLINE).grid(
             row=row, column=0, columnspan=2, sticky='ew', pady=(9, 8)
         )
 
@@ -827,6 +827,8 @@ class Console:
         self.request, self.preset, self.scope = request, preset, scope
 
     def select_mode(self, mode):
+        if mode != self.selected:
+            self.app.pending_demo = None
         self.selected = mode
         self.drawing = False
         for key, button in self.mode_buttons.items():
@@ -875,7 +877,7 @@ class Console:
 
     def show_draft(self, show):
         if show:
-            self.app.path = [self.ui.CENTER + point for point in self.draft]
+            self.app.path = [self.controller_module.CENTER + point for point in self.draft]
             self.app.redrawn = True
         elif getattr(self.app, 'redrawn', False):
             self.app.path = []
@@ -895,7 +897,7 @@ class Console:
     def stroke(self):
         if len(self.draft) < 2:
             raise ValueError('请先在相机画面的灰圈内拖画路线')
-        return self.ui.np.asarray(self.draft)
+        return self.controller_module.np.asarray(self.draft)
 
     def clear_stroke(self):
         if not self.can_draw():
@@ -934,7 +936,7 @@ class Console:
     def pointer_move(self, event):
         if self.drawing and self.can_draw():
             point = self.pointer_position(event)
-            if point is not None and self.ui.np.linalg.norm(point - self.draft[-1]) > 3:
+            if point is not None and self.controller_module.np.linalg.norm(point - self.draft[-1]) > 3:
                 self.draft.append(point)
                 self.show_draft(True)
 
@@ -946,18 +948,18 @@ class Console:
         self._update_stage_cue()
 
     def pointer_position(self, event):
-        app, ui = self.app, self.ui
+        app, controller_module = self.app, self.controller_module
         if app.display_rect is None or not hasattr(app, 'warp'):
             return None
         left, top, width, height = app.display_rect
-        fraction = ui.np.array([(event.x - left) / width, (event.y - top) / height])
+        fraction = controller_module.np.array([(event.x - left) / width, (event.y - top) / height])
         if (fraction < 0).any() or (fraction > 1).any():
             return None
-        point = ui.camera_to_board([fraction * app.frame_size], app.warp)[0]
-        if (point < 0).any() or (point >= ui.BOARD).any():
+        point = controller_module.camera_to_board([fraction * app.frame_size], app.warp)[0]
+        if (point < 0).any() or (point >= controller_module.BOARD).any():
             return None
-        offset = point - ui.CENTER
-        return offset * min(1.0, self.draw_radius / max(1.0, ui.np.linalg.norm(offset)))
+        offset = point - controller_module.CENTER
+        return offset * min(1.0, self.draw_radius / max(1.0, controller_module.np.linalg.norm(offset)))
 
     def apply_level(self):
         app = self.app
@@ -970,14 +972,14 @@ class Console:
         except ValueError:
             app.status.set('请输入 X、Y 两轴的水平角')
             return
-        if not all(-24 <= axis <= 24 for axis in level):
-            app.status.set('水平角须在 ±24° 内')
+        if not (-32 <= level[0] <= 32 and -24 <= level[1] <= 24):
+            app.status.set('水平角范围：X 为 ±32°，Y 为 ±24°')
             return
         app.level = level
         if not app.park(f'已应用水平角 · X {level[0]:g}° / Y {level[1]:g}°'):
             app.level = previous
             return
-        self.ui.DEFAULT_LEVEL = level
+        self.controller_module.DEFAULT_LEVEL = level
         try:
             routes.save_calibration(level=level)
         except OSError as error:
@@ -997,7 +999,7 @@ class Console:
             folder.mkdir(exist_ok=True)
             with path.open('x', encoding='utf-8-sig', newline='') as stream:
                 writer = csv.writer(stream)
-                writer.writerow(self.ui.CSV_FIELDS)
+                writer.writerow(self.controller_module.CSV_FIELDS)
                 writer.writerows(self.app.rows)
         except OSError as error:
             self.app.status.set(f'导出失败 · {error.strerror or error}')
@@ -1077,7 +1079,7 @@ class Console:
         if ball is None:
             self.metric_values['ball'].configure(text='—', fg=DISABLED_FG)
         else:
-            rel_ball = ball - self.ui.CENTER
+            rel_ball = ball - self.controller_module.CENTER
             self.metric_values['ball'].configure(
                 text=f'{rel_ball[0]:+.0f} / {rel_ball[1]:+.0f}', fg=BALL_GREEN
             )
@@ -1088,13 +1090,13 @@ class Console:
         if target is None:
             self.metric_values['target'].configure(text='—', fg=DISABLED_FG)
         else:
-            rel_target = target - self.ui.CENTER
+            rel_target = target - self.controller_module.CENTER
             self.metric_values['target'].configure(
                 text=f'{rel_target[0]:+.0f} / {rel_target[1]:+.0f}', fg=TARGET_CLAY
             )
 
         if ball is not None and target is not None:
-            err = float(self.ui.np.linalg.norm(ball - target))
+            err = float(self.controller_module.np.linalg.norm(ball - target))
             self.metric_values['error'].configure(
                 text=f'{err:.1f} mm', fg=BALL_GREEN if err <= 5.0 else INK
             )
@@ -1104,7 +1106,7 @@ class Console:
         if ball is None or now - app.last_velocity_at > 0.2:
             self.metric_values['speed'].configure(text='—', fg=DISABLED_FG)
         else:
-            spd = float(self.ui.np.linalg.norm(app.velocity))
+            spd = float(self.controller_module.np.linalg.norm(app.velocity))
             self.metric_values['speed'].configure(text=f'{spd:.0f} mm/s', fg=INK)
 
         pose = app.angles if replied else None
@@ -1233,7 +1235,7 @@ class Console:
                 last_xy = None
                 for row in rows:
                     value = row[column]
-                    if value == '' or not self.ui.np.isfinite(value):
+                    if value == '' or not self.controller_module.np.isfinite(value):
                         if len(points) > 2:
                             canvas.create_line(
                                 *points, fill=color, width=stroke_w,

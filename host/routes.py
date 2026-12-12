@@ -123,5 +123,34 @@ def build(name,stroke=None):
     c['settling_trim_revision']=1
     return c,plan
 
+def load_demo_profile(controller_module, stage, stroke):
+    """生成目标路线，校验参数后再更新 B 版跟踪控制器。"""
+    c,plan=build(stage, stroke)
+    # 在应用图片坐标、补偿和速度设置前拦下越界参数。
+    bounds=dict(speed=(20,39),p=(2,4.5),d=(.85,1.6),i=(0,.042),
+                feed=(.6,1.65),accel=(0,1.6),mix=(0,1),fit=(.055,.12))
+    offset=controller_module.np.array(c['offset'])
+    matrix=controller_module.np.array(c['map'])
+    if not (0<=c.get("normal",0)<=.1 and 0<=c.get("govern",0)<=1.6 and 0<=c.get("couple",.55)<=1 and
+            0<=c.get("relax",0)<=.6 and all(lo<=c[k]<=hi for k,(lo,hi) in bounds.items()) and
+            c.get('rolling') is True and isinstance(c.get('signed',False),bool)
+            and 0<=c.get('coast',.12)<=.22
+            and 0<=c.get("lead",0)<=.16 and .10<=c.get("filter",.22)<=.48
+            and 0<=c.get("predict",0)<=.23 and isinstance(c.get("flip",False),bool)
+            and offset.shape==(2,) and matrix.shape==(2,2)
+            and abs(offset).max()<=2 and abs(matrix).max()<=1.35):
+        raise ValueError("invalid draw profile")
+
+    # 轨迹负责给出随时间变化的准星，反馈控制仍在 B 版模块。
+    controller_module.DRAW_PERIOD=0 if plan is None else plan.period
+    controller_module.POINT_P_SCALE,controller_module.POINT_D_SCALE,controller_module.POINT_I_RATE=c["p"],c["d"],c["i"]
+    controller_module.DRAW_LEVEL_OFFSET,controller_module.DRAW_TILT_MAP=offset,matrix
+    controller_module.FEED,controller_module.ACCEL,controller_module.FIT_SPAN=c["feed"],c["accel"],c["fit"]
+    controller_module.POINT_AXES=controller_module.np.linalg.inv((1-c['mix'])*controller_module.point_response+c['mix']*controller_module.np.array([[-7.7,-32.46],[35.77,-5.8]]))
+    controller_module.POINT_AXES/=controller_module.np.linalg.norm(controller_module.POINT_AXES,axis=1,keepdims=True)
+    controller_module.DRAW_CFG=c
+    return plan
+
+
 def hazard(pos,vel):
     return (np.max(abs(pos))>=103 or np.max(abs(pos+.25*vel))>=114)

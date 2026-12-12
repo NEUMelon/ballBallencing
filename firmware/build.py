@@ -1,25 +1,17 @@
-"""Build both SeniorX52 hardware targets without editing the upstream tree."""
+"""Build the STM32F103C8T6 demo and verify the HEX against the recorded baseline."""
 
 import argparse
+import hashlib
 from pathlib import Path
 import os
-import re
 import subprocess
 
 
-def build(toolchain, firmware, output, target, flash_kib):
+def build(toolchain, firmware, output):
+    target = "bare-f103c8"
     directory = output / target
     directory.mkdir(parents=True, exist_ok=True)
-    original_linker = firmware / "STM32F103C8TX_FLASH.ld"
-    linker = directory / "flash.ld"
-    script, replacements = re.subn(
-        r"(FLASH\s*\(rx\)\s*:[^\n]*LENGTH\s*=\s*)64K",
-        lambda match: f"{match[1]}{flash_kib}K",
-        original_linker.read_text(),
-    )
-    if replacements != 1:
-        raise ValueError("Expected exactly one 64 KiB FLASH declaration")
-    linker.write_text(script)
+    linker = firmware / "STM32F103C8TX_FLASH.ld"
 
     executable_suffix = ".exe" if os.name == "nt" else ""
 
@@ -35,7 +27,6 @@ def build(toolchain, firmware, output, target, flash_kib):
         firmware / "Drivers/CMSIS/Device/ST/STM32F1xx/Include",
         firmware / "Drivers/CMSIS/Include",
         rtos / "include",
-        rtos / "CMSIS_RTOS",
         rtos / "portable/GCC/ARM_CM3",
     ]
     objects = []
@@ -45,7 +36,6 @@ def build(toolchain, firmware, output, target, flash_kib):
         relative = Path(entry.strip().strip('"'))
         source = (firmware / relative).with_suffix(".c")
         if not source.is_file():
-            # Both medium-density variants use the same vector table.
             source = source.with_suffix(".s")
         obj = directory / relative
         obj.parent.mkdir(parents=True, exist_ok=True)
@@ -69,8 +59,13 @@ def main():
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parent / "build")
     args = parser.parse_args()
     firmware = Path(__file__).resolve().parent
-    for target, flash_kib in [("nucleo-f103rb", 128), ("bare-f103c8", 64)]:
-        build(args.toolchain_bin.resolve(), firmware, args.output.resolve(), target, flash_kib)
+    build(args.toolchain_bin.resolve(), firmware, args.output.resolve())
+    built = args.output / 'bare-f103c8' / 'bare-f103c8.hex'
+    digest = hashlib.sha256(built.read_bytes()).hexdigest()
+    print("HEX SHA-256:", digest)
+    if digest != "601c9ed38054577e1dccd76fef44951836a8d958643ac419d191ad6ba27d51fb":
+        raise SystemExit("HEX differs from the demo. Check the source and toolchain version.")
+    print("Verified: identical to the recorded C8T6 demo.")
 
 
 if __name__ == "__main__":

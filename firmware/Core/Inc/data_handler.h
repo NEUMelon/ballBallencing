@@ -10,32 +10,18 @@
 
 typedef enum {
     MODE_IDLE = 0,
-	MODE_MANUAL,
-	MODE_CALIBRATION,
+    MODE_MANUAL,
+    MODE_CALIBRATION,
     MODE_AUTOMATIC,
     MODE_SAFE,
     MODE_COUNT
 } OperationMode;
 
-typedef enum {
-    MODE_IDLE_CALIB = 0,
-	MODE_RESET,
-	MODE_SAVE
-} CalibrationMode;
+typedef enum { MODE_IDLE_CALIB = 0, MODE_RESET, MODE_SAVE } CalibrationMode;
 
-typedef enum {
-    MODE_PID = 0,
-	MODE_PV,
-	LQR,
-	MODE_CUSTOM2
-} ControlMode;
-typedef enum {
-    MODE_POINT = 0,
-	MODE_CIRCLE,
-	MODE_INFINITY,
-	MODE_PATH
-} TrajectoryMode;
+typedef enum { MODE_PID = 0, MODE_PV, LQR, MODE_CUSTOM2 } ControlMode;
 
+typedef enum { MODE_POINT = 0, MODE_CIRCLE, MODE_INFINITY, MODE_PATH } TrajectoryMode;
 
 typedef enum {
     ERROR_NONE = 0,
@@ -84,36 +70,16 @@ typedef struct {
     bool newDataAvailable;
 } DataHandler;
 
-
-void DataHandler_Init(DataHandler* handler);
-void DataHandler_ProcessUARTData(DataHandler* handler, uint8_t* data, uint16_t size);
-void DataHandler_Reset(DataHandler* handler);
-// Getter implementations (existing ones plus new ones)
-float DataHandler_GetPID_KP(const DataHandler* handler);
-float DataHandler_GetPID_KI(const DataHandler* handler);
-float DataHandler_GetPID_KD(const DataHandler* handler);
-float DataHandler_GetPV_KP(const DataHandler* handler);
-float DataHandler_GetPV_KV(const DataHandler* handler);
-CalibrationMode DataHandler_GetCalibrationMode(const DataHandler* handler);
-ControlMode DataHandler_GetControlMode(const DataHandler* handler);
-float DataHandler_GetTolerance(const DataHandler* handler);
-float DataHandler_GetDesiredX(const DataHandler* handler);
-float DataHandler_GetDesiredY(const DataHandler* handler);
-float DataHandler_GetCalibAngleX(const DataHandler* handler);
-float DataHandler_GetCalibAngleY(const DataHandler* handler);
-OperationMode DataHandler_GetOperationMode(const DataHandler* handler);
-float DataHandler_GetManualAngleX(const DataHandler* handler);
-float DataHandler_GetManualAngleY(const DataHandler* handler);
-float DataHandler_GetCurrentX(const DataHandler* handler);
-float DataHandler_GetCurrentY(const DataHandler* handler);
-ErrorCode DataHandler_GetLastError(const DataHandler* handler);
-bool DataHandler_IsNewDataAvailable(const DataHandler* handler);
-void DataHandler_ClearNewDataFlag(DataHandler* handler);
-float DataHandler_GetCurrentVelocityX(const DataHandler* handler);
-float DataHandler_GetCurrentVelocityY(const DataHandler* handler);
-float DataHandler_GetDesiredVelocityX(const DataHandler* handler);
-float DataHandler_GetDesiredVelocityY(const DataHandler* handler);
-float DataHandler_GetALPHA(const DataHandler* handler);
-TrajectoryMode DataHandler_GetTrajectoryMode(const DataHandler* handler);
-void UART_sendDataHandler(DataHandler* data);
+void DataHandler_Init(DataHandler *handler);
+void DataHandler_ProcessUARTData(DataHandler *handler, uint8_t *data, uint16_t size);
+void DataHandler_Reset(DataHandler *handler);
+float DataHandler_GetPID_KP(const DataHandler *handler);
+float DataHandler_GetPID_KI(const DataHandler *handler);
+float DataHandler_GetPID_KD(const DataHandler *handler);
+CalibrationMode DataHandler_GetCalibrationMode(const DataHandler *handler);
+float DataHandler_GetCalibAngleX(const DataHandler *handler);
+float DataHandler_GetCalibAngleY(const DataHandler *handler);
+OperationMode DataHandler_GetOperationMode(const DataHandler *handler);
+float DataHandler_GetManualAngleX(const DataHandler *handler);
+float DataHandler_GetManualAngleY(const DataHandler *handler);
 #endif // DATA_HANDLER_H
